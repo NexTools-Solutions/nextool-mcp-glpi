@@ -4,6 +4,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.8.3] - 2026-12-04
+
+### Fixed
+- `glpi_v2_add_team_member` of someone already on the item with that role no longer fails. GLPI answers that POST
+  with 400 "One or more parameters are invalid", the same answer it gives for an ID that does not exist. Since 3.8.2
+  a ticket created without a requester gets the connected user, and models then added that same user as requester:
+  the call failed and agents such as Copilot Studio stopped the plan. On a 400 the team is read; a member already
+  there is answered `ok` with `already_member: true`. Any other 400 says to check that the ID exists and is visible
+  to the connected user. The people a `glpi_v2_*` create or update adds through the team follow the same rule, so
+  they are no longer listed in `actors_not_set` when they were already there.
+
 ## [3.8.2] - 2026-12-04
 
 ### Fixed

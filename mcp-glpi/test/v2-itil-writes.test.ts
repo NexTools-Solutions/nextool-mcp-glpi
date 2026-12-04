@@ -25,6 +25,7 @@ const json = (body: unknown, status = 200) =>
 /** A v2 GLPI that, like the real one, answers 500 to a team member it cannot read. */
 function glpi() {
   const calls: { method: string; path: string; body: Record<string, unknown> | undefined }[] = [];
+  const team: { type: string; id: number; role: string; name: string }[] = [];
   const fetchImpl: FetchImpl = async (url, init) => {
     const u = new URL(url);
     const method = init?.method ?? "GET";
@@ -33,10 +34,16 @@ function glpi() {
     if (/\/session$/i.test(u.pathname)) return json({ user_id: 124, name: "demo.rafael.souza" });
     if (/\/Assistance\/(Ticket|Change|Problem)$/.test(u.pathname) && method === "POST") return json({ id: 77, href: "/x/77" }, 201);
     if (/\/Assistance\/(Ticket|Change|Problem)\/77$/.test(u.pathname) && method === "PATCH") return json({ id: 77 });
+    if (/\/TeamMember$/.test(u.pathname) && method === "GET") return json(team);
     if (/\/TeamMember$/.test(u.pathname) && method === "POST") {
       const ok = ["User", "Group", "Supplier"].includes(String(body?.type)) && Number.isInteger(body?.id)
         && ["requester", "assigned", "observer"].includes(String(body?.role));
-      return ok ? new Response("", { status: 201 }) : json({ title: "Internal Server Error" }, 500);
+      if (!ok) return json({ title: "Internal Server Error" }, 500);
+      // Like GLPI 11: a member already there with that role, or an ID that does not exist, is a 400.
+      const dup = team.some((m) => m.type === body?.type && m.id === body?.id && m.role === body?.role);
+      if (dup || body?.id === 99999) return json({ status: "ERROR_INVALID_PARAMETER", title: "One or more parameters are invalid", detail: null }, 400);
+      team.push({ type: String(body?.type), id: Number(body?.id), role: String(body?.role), name: "x" });
+      return new Response("", { status: 201 });
     }
     return json({ title: "not found" }, 404);
   };
@@ -153,6 +160,50 @@ describe("glpi_v2 ITIL writes", () => {
     const res = (await client.callTool({ name: "glpi_v2_create_ticket", arguments: { input: { name: "x" } } })) as Res;
     assert.equal(res.isError, true);
     assert.equal(calls.filter((c) => c.startsWith("POST")).length, 1);
+    await client.close();
+  });
+
+  it("add_team_member of someone already on the ticket with that role is ok, not a 400 (the requester set on create)", async () => {
+    const g = glpi();
+    const client = await connect(g.fetchImpl);
+    await client.callTool({ name: "glpi_v2_create_ticket", arguments: { input: { name: "A" } } });
+    const res = (await client.callTool({
+      name: "glpi_v2_add_team_member",
+      arguments: { itemtype: "Ticket", itemId: 77, input: { type: "User", id: 124, role: "requester" } },
+    })) as Res;
+    assert.equal(res.isError, undefined, res.content[0]?.text);
+    assert.equal(res.structuredContent?.already_member, true);
+    const other = (await client.callTool({
+      name: "glpi_v2_add_team_member",
+      arguments: { itemtype: "Ticket", itemId: 77, input: { type: "User", id: 124, role: "observer" } },
+    })) as Res;
+    assert.equal(other.isError, undefined, other.content[0]?.text);
+    assert.equal(other.structuredContent?.already_member, undefined);
+    await client.close();
+  });
+
+  it("add_team_member refused with 400 for an unknown ID says what to check", async () => {
+    const g = glpi();
+    const client = await connect(g.fetchImpl);
+    const res = (await client.callTool({
+      name: "glpi_v2_add_team_member",
+      arguments: { itemtype: "Ticket", itemId: 77, input: { type: "User", id: 99999, role: "assigned" } },
+    })) as Res;
+    assert.equal(res.isError, true);
+    assert.match(JSON.parse(res.content[0].text).error, /User 99999 as assigned .*exists and is visible/);
+    assert.equal(g.calls.filter((c) => c.method === "POST" && /TeamMember$/.test(c.path)).length, 1);
+    await client.close();
+  });
+
+  it("update_ticket naming the requester already there does not report it as refused", async () => {
+    const g = glpi();
+    const client = await connect(g.fetchImpl);
+    await client.callTool({ name: "glpi_v2_create_ticket", arguments: { input: { name: "A" } } });
+    const res = (await client.callTool({
+      name: "glpi_v2_update_ticket", arguments: { ticketId: 77, input: { _users_id_requester: 124 } },
+    })) as Res;
+    assert.equal(res.isError, undefined, res.content[0]?.text);
+    assert.equal(res.structuredContent?.actors_not_set, undefined, res.content[0].text);
     await client.close();
   });
 

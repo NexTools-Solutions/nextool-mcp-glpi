@@ -5,6 +5,13 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.8.3] - 2026-12-04
+
+### Fixed
+- `glpi_v2_add_team_member` of someone already on the item with that role (for example the connected user, who
+  becomes the requester of a ticket created without one) is answered `ok` with `already_member: true` instead of the
+  GLPI 400 "One or more parameters are invalid". Any other 400 says to check that the ID exists and is visible.
+
 ## [3.8.2] - 2026-12-04
 
 ### Fixed

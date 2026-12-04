@@ -1,5 +1,5 @@
 import type { GlpiV2Config, ITILItemtype } from "./glpi-v2-client.js";
-import { addTeamMember } from "./glpi-v2-client.js";
+import { addTeamMember, GlpiV2ApiError, listTeamMembers } from "./glpi-v2-client.js";
 
 /**
  * Input of ticket, change and problem writes on the API v2.
@@ -99,6 +99,48 @@ export function teamMemberInput(input: Record<string, unknown>): { type: Actor["
   return { type, id, role };
 }
 
+type Member = { type: Actor["type"]; id: number; role: string };
+
+function memberList(members: unknown): Record<string, unknown>[] {
+  if (Array.isArray(members)) return members as Record<string, unknown>[];
+  if (members && typeof members === "object") {
+    const inner = Object.values(members as Record<string, unknown>).find(Array.isArray);
+    if (inner) return inner as Record<string, unknown>[];
+  }
+  return [];
+}
+
+/**
+ * POST /TeamMember once. GLPI answers 400 "One or more parameters are invalid" both when the member is already on
+ * the item with that role and when the ID does not exist (or is not visible). Since 3.8.2 the connected user becomes
+ * the requester on create, and models then add the same person again: on a 400 the team is read, and a member that
+ * is already there counts as done. Any other 400 gets a message that says what to check.
+ */
+export async function addTeamMemberOnce(
+  config: GlpiV2Config, itemtype: ITILItemtype, itemId: number | string, m: Member,
+): Promise<{ already_member: boolean }> {
+  try {
+    await addTeamMember(config, itemtype, itemId, m);
+    return { already_member: false };
+  } catch (e) {
+    if (!(e instanceof GlpiV2ApiError) || e.status !== 400) throw e;
+    let members: unknown;
+    try {
+      members = await listTeamMembers(config, itemtype, itemId);
+    } catch {
+      throw e;
+    }
+    const there = memberList(members).some((x) =>
+      String(x.type).toLowerCase() === m.type.toLowerCase() && Number(x.id) === m.id && String(x.role).toLowerCase() === m.role);
+    if (there) return { already_member: true };
+    throw new Error(
+      `GLPI refused to add ${m.type} ${m.id} as ${m.role} to ${itemtype} ${itemId} (400, invalid parameter): ` +
+        `check that this ${m.type.toLowerCase()} ID exists and is visible to the connected user ` +
+        `(look it up in the users or groups list) before trying again.`,
+    );
+  }
+}
+
 /** Adds people to an ITIL item through the team endpoint; returns the ones GLPI refused. */
 export async function setActors(
   config: GlpiV2Config, itemtype: ITILItemtype, itemId: number | string, actors: Actor[],
@@ -106,7 +148,7 @@ export async function setActors(
   const failed: { field: string; id: number; error: string }[] = [];
   for (const a of actors) {
     try {
-      await addTeamMember(config, itemtype, itemId, { type: a.type, id: a.id, role: a.role });
+      await addTeamMemberOnce(config, itemtype, itemId, { type: a.type, id: a.id, role: a.role });
     } catch (e) {
       failed.push({ field: a.key, id: a.id, error: e instanceof Error ? e.message.slice(0, 200) : String(e) });
     }

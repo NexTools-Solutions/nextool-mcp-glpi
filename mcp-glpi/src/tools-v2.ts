@@ -9,7 +9,7 @@ import { itemIdSchema } from "./ids.js";
 import { TICKET_STATUS_FILTERS, normalizeStatuses, statusCodes } from "./ticket-lists.js";
 import { statusKind, v2Labels, withV2Labels, type LabelKind } from "./labels.js";
 import { registerV1CompatTools } from "./tools-v1-compat.js";
-import { itilInput, setActors, teamMemberInput } from "./itil-input.js";
+import { addTeamMemberOnce, itilInput, setActors, teamMemberInput } from "./itil-input.js";
 import {
   // Entity
   listEntities, getEntity, createEntity, updateEntity, deleteEntity,
@@ -22,7 +22,7 @@ import {
   // Timeline
   listTimeline, addFollowup, addSolution, addTask, addValidation, updateValidation,
   // Team Members
-  listTeamMembers, addTeamMember, removeTeamMember,
+  listTeamMembers, removeTeamMember,
   // Users
   listUsers, getUser, getMe, createUser, updateUser,
   // Groups
@@ -570,7 +570,9 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     {
       title: "Add team member",
       description:
-        "Add a user, group or supplier as a team member (requester, assigned or observer) to an ITIL item.",
+        "Add a user, group or supplier as a team member (requester, assigned or observer) to an ITIL item. " +
+        "A member already on the item with that role is reported as already_member, not as an error. " +
+        "Creating a ticket without a requester already makes the connected user its requester.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
@@ -583,8 +585,8 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     },
     wrap(async ({ itemtype, itemId, input }) => {
       const member = teamMemberInput(input as Record<string, unknown>);
-      await addTeamMember(config, itemtype, itemId, member);
-      return jsonResult({ ok: true, ...member });
+      const { already_member } = await addTeamMemberOnce(config, itemtype, itemId, member);
+      return jsonResult({ ok: true, ...member, ...(already_member ? { already_member: true } : {}) });
     }),
   );
 

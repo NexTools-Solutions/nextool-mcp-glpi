@@ -1,7 +1,8 @@
 # MCP GLPI — Tools Reference
 
 **Version:** 3.5.7 | **Tools:** 111 (60 read / 42 write / 9 destructive) | **Resources:** 4 | **Prompts:** 4
-**Last updated:** 2026-10-04 — generated from the running server (`tools/list`), not by hand.
+**Last updated:** 2026-10-04 – generated from the running server (`tools/list`), not by hand; the
+`glpi_get_asset_details` row was updated by hand to the 3.5.7 text on 2026-11-11. Regenerate from `tools/list` at each release.
 
 Every tool is prefixed with `glpi_`. The **Kind** column is the MCP annotation the server
 publishes (`readOnlyHint` / `destructiveHint`) and also what the write policy enforces.
@@ -154,7 +155,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 |------|------|-------------|
 | `glpi_list_assets` | read | List assets of a given type (Computer, Monitor, Printer, NetworkEquipment, Peripheral, Phone, Software, Rack, Enclosure), with location_name, state_name and user_name beside the IDs. Use glpi_search for filtered queries. |
 | `glpi_get_asset` | read | Retrieve a single asset by type and ID. For hardware detail use glpi_get_asset_details. |
-| `glpi_get_asset_details` | read | Enriched asset view in one request: operating system, processors, memory and disks by default. Ask for sections ['softwares'] or ['networkports'] explicitly — on an inventoried host those are the bulk of the payload. Dropdown IDs come resolved to names. |
+| `glpi_get_asset_details` | read | Use this read-only tool to inspect one known GLPI hardware asset by type and ID. It returns the base asset record plus the devices and disks sections by default; when GLPI has inventoried them, these sections include the operating system, processors, memory and storage. Request the softwares or networkports section only when the user asks for installed software or network interfaces because those lists can be large. Use glpi_get_asset when only the base asset record is needed. This tool does not modify the asset. |
 | `glpi_create_asset` | write | Create an asset. Common fields: name, entities_id, serial, otherserial, locations_id, states_id, manufacturers_id, users_id, comment. |
 | `glpi_update_asset` | write | Update an existing asset by type and ID. |
 | `glpi_list_reservation_items` | read | List items flagged as reservable (the catalogue reservations point at). |

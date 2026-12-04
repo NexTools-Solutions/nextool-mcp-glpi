@@ -253,6 +253,10 @@ The ticket itself has no requester field either: `itilcategories_id`, `locations
 v1 names are dropped without an error by `POST`/`PATCH /Assistance/Ticket` (the v2 names are `category`, `location`,
 `entity`). The `glpi_v2_*` ITIL writes convert them and add people through `TeamMember`.
 
+Adding a member that is already on the item with the same role is also answered with **HTTP 400** ("One or more
+parameters are invalid"), the same answer as for an ID that does not exist. `glpi_v2_add_team_member` reads the team
+after a 400 and reports a member already there as `already_member: true` (3.8.3).
+
 **Advantages of v2:**
 - Single endpoint for all member types (users, groups, suppliers).
 - Consistent interface across Tickets, Changes, and Problems.

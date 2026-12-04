@@ -134,7 +134,9 @@ A column is labelled only when its search option points at a known table/field; 
 leaves the `(id)` columns out, and `named_columns: false` stays the raw search.
 
 Full reference: [`docs/TOOLS.md`](docs/TOOLS.md) (v1) and [`docs/v2/TOOLS.md`](docs/v2/TOOLS.md) (v2);
-OAuth2 setup in [`docs/v2/SETUP.md`](docs/v2/SETUP.md).
+OAuth2 setup (GLPI 11): enable the High-level API (v2) in *Setup > General > API*, create an OAuth
+application with the Password grant and the `api` scope, then set `GLPI_V2_URL`,
+`GLPI_V2_CLIENT_ID`/`GLPI_V2_CLIENT_SECRET` and `GLPI_V2_USERNAME`/`GLPI_V2_PASSWORD`.
 
 ## Toolsets
 
@@ -279,7 +281,7 @@ one that validates the resolved IP. It always receives `redirect: "manual"`.
 - `GLPI_READ_ONLY=true` blocks every write before it reaches GLPI — set on customer instances.
 - Every tool publishes MCP annotations derived from its name: `title`, `readOnlyHint` (reads),
   `destructiveHint` (delete/purge/remove), `idempotentHint` (reads, `update_*`/`set_*`,
-  deletes) and `openWorldHint: false`.
+  deletes) and `openWorldHint: true` (GLPI is an external system).
 - Redirects are never followed: a 3xx from GLPI becomes `redirect not followed: <status> -> <host>`
   (`GlpiRedirectError`), so session and OAuth headers never reach another host.
 - The v2 client only talks to the `GLPI_V2_URL` origin; an absolute URL to any other host is
@@ -368,13 +370,13 @@ schema error).
 
 Shared infrastructure — HTTP transport with retry, write policy, payload formatting,
 pagination and idempotency — lives in [`@nextoolsolutions/mcp-glpi-core`](../mcp-glpi-core),
-declared as a semver dependency (`^1.3.0`).
+declared as a semver dependency (`^1.3.3`).
 
 ## Development
 
 Inside this repo the core resolves to the sibling folder: the lockfile links
 `node_modules/@nextoolsolutions/mcp-glpi-core` to `../mcp-glpi-core`, and npm accepts the link
-because the folder's version satisfies `^1.3.0`. So build the core first:
+because the folder's version satisfies `^1.3.3`. So build the core first:
 
 ```bash
 (cd ../mcp-glpi-core && npm ci && npm run build)   # the server loads the core's dist/
