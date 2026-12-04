@@ -5,6 +5,12 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.8.4] - 2026-12-04
+
+### Fixed
+- `v1Compat`: `glpi_add_ticket_user` and `glpi_add_ticket_group` on a v2-only connection answer `ok` with
+  `already_member: true` for someone already on the ticket with that role, like `glpi_v2_add_team_member` in 3.8.3.
+
 ## [3.8.3] - 2026-12-04
 
 ### Fixed

@@ -30,6 +30,7 @@ const TICKETS = [
 
 function glpi() {
   const calls: { method: string; path: string; query: string; body: unknown }[] = [];
+  const team: { type: string; id: number; role: string }[] = [];
   const fetchImpl: FetchImpl = async (url, init) => {
     const u = new URL(url);
     const method = init?.method ?? "GET";
@@ -48,9 +49,16 @@ function glpi() {
       return json(TICKETS);
     }
     if (u.pathname.endsWith("/Assistance/Ticket") && method === "POST") return json({ id: 77, href: "/Assistance/Ticket/77" }, 201);
+    if (/\/Assistance\/Ticket\/77\/TeamMember$/.test(u.pathname) && method === "GET") return json(team);
     if (/\/Assistance\/Ticket\/77\/TeamMember$/.test(u.pathname) && method === "POST") {
       const body = init?.body ? JSON.parse(String(init.body)) : {};
-      return body.type === "Group" ? json({ status: "ERROR_RIGHT_MISSING", title: "no" }, 403) : new Response("", { status: 201 });
+      if (body.type === "Group") return json({ status: "ERROR_RIGHT_MISSING", title: "no" }, 403);
+      // Like GLPI 11: the same person with the same role again is a 400.
+      if (team.some((m) => m.type === body.type && m.id === body.id && m.role === body.role)) {
+        return json({ status: "ERROR_INVALID_PARAMETER", title: "One or more parameters are invalid", detail: null }, 400);
+      }
+      team.push({ type: body.type, id: body.id, role: body.role });
+      return new Response("", { status: 201 });
     }
     if (/\/Assistance\/Ticket\/1$/.test(u.pathname) && method === "GET") return json(TICKETS[0]);
     if (/\/Timeline\/Solution$/.test(u.pathname) && method === "POST") return json({ id: 50 }, 201);
@@ -205,6 +213,23 @@ describe("v1Compat", () => {
     ]);
     assert.equal(res.structuredContent.data.id, 77);
     assert.deepEqual(res.structuredContent.data.actors_not_set?.map((a) => [a.field, a.id]), [["_groups_id_assign", 3]]);
+    await client.close();
+  });
+
+  it("glpi_add_ticket_user of the requester already set on create is ok with already_member, not the GLPI 400", async () => {
+    const g = glpi();
+    const client = await connect({ v1Compat: true }, g.fetchImpl);
+    await client.callTool({ name: "glpi_create_ticket", arguments: { input: { name: "Novo" } } });
+    const res = (await client.callTool({
+      name: "glpi_add_ticket_user", arguments: { tickets_id: 77, users_id: 124, type: 1 },
+    })) as { isError?: boolean; content: { text: string }[]; structuredContent: { data: Record<string, unknown> } };
+    assert.equal(res.isError, undefined, res.content[0]?.text);
+    assert.equal(res.structuredContent.data.already_member, true);
+    const again = (await client.callTool({
+      name: "glpi_add_ticket_user", arguments: { tickets_id: 77, users_id: 124, type: 3 },
+    })) as { isError?: boolean; content: { text: string }[]; structuredContent: { data: Record<string, unknown> } };
+    assert.equal(again.isError, undefined, again.content[0]?.text);
+    assert.equal(again.structuredContent.data.already_member, undefined);
     await client.close();
   });
 

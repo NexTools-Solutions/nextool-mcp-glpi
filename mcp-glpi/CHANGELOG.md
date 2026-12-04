@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.8.4] - 2026-12-04
+
+### Fixed
+- `v1Compat`: `glpi_add_ticket_user` and `glpi_add_ticket_group` follow the 3.8.3 rule. On a v2-only connection
+  (the v1 names the ChatGPT app and the Claude connector call), adding the requester the ticket already got on
+  create failed with the GLPI 400; it is now `ok` with `already_member: true`, and any other 400 says to check the ID.
+
 ## [3.8.3] - 2026-12-04
 
 ### Fixed

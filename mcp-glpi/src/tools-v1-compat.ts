@@ -5,7 +5,7 @@ import type { GlpiV2Config, ITILItemtype } from "./glpi-v2-client.js";
 import {
   listTickets, getTicket, createTicket, updateTicket,
   listChanges, getChange, listProblems, getProblem,
-  listTimeline, addFollowup, addSolution, addTask, addValidation, addTeamMember, getSession,
+  listTimeline, addFollowup, addSolution, addTask, addValidation, getSession,
   listUsers, getUser, listGroups, getGroup, listEntities, getEntity,
   listITILCategories, getITILCategory, listLocations, getLocation,
   listDocuments, getDocument, listKBArticles, getKBArticle, listKBCategories, getKBCategory,
@@ -13,7 +13,7 @@ import {
 } from "./glpi-v2-client.js";
 import { TICKET_STATUS } from "./assets-client.js";
 import { itemIdSchema } from "./ids.js";
-import { itilInput, setActors as setItilActors, type Actor } from "./itil-input.js";
+import { addTeamMemberOnce, itilInput, setActors as setItilActors, type Actor } from "./itil-input.js";
 import { MY_TICKET_ROLES, TICKET_SORT_FIELDS, TICKET_STATUS_FILTERS, normalizeStatuses } from "./ticket-lists.js";
 
 const idSchema = () => itemIdSchema();
@@ -550,8 +550,8 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
     wrap(async ({ tickets_id, users_id, type }) => {
       const role = TYPE_ROLE[type as number];
       if (!role) throw new Error("type must be 1 (requester), 2 (assigned) or 3 (observer).");
-      await addTeamMember(config, "Ticket", tickets_id, { type: "User", id: Number(users_id), role });
-      return jsonResult({ data: { tickets_id: Number(tickets_id), users_id: Number(users_id), type, type_name: role } });
+      const { already_member } = await addTeamMemberOnce(config, "Ticket", tickets_id, { type: "User", id: Number(users_id), role });
+      return jsonResult({ data: { tickets_id: Number(tickets_id), users_id: Number(users_id), type, type_name: role, ...(already_member ? { already_member: true } : {}) } });
     }),
   );
 
@@ -570,8 +570,8 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
     wrap(async ({ tickets_id, groups_id, type }) => {
       const role = TYPE_ROLE[type as number];
       if (!role) throw new Error("type must be 1 (requester), 2 (assigned) or 3 (observer).");
-      await addTeamMember(config, "Ticket", tickets_id, { type: "Group", id: Number(groups_id), role });
-      return jsonResult({ data: { tickets_id: Number(tickets_id), groups_id: Number(groups_id), type, type_name: role } });
+      const { already_member } = await addTeamMemberOnce(config, "Ticket", tickets_id, { type: "Group", id: Number(groups_id), role });
+      return jsonResult({ data: { tickets_id: Number(tickets_id), groups_id: Number(groups_id), type, type_name: role, ...(already_member ? { already_member: true } : {}) } });
     }),
   );
 
