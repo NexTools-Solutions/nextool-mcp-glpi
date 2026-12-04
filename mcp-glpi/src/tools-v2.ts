@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  MAX_RESPONSE_CHARS,
   jsonResult,
   makeWrap,
 } from "@nextoolsolutions/mcp-glpi-core";
@@ -9,7 +10,7 @@ import { itemIdSchema } from "./ids.js";
 import { TICKET_STATUS_FILTERS, normalizeStatuses, statusCodes } from "./ticket-lists.js";
 import { statusKind, v2Labels, withV2Labels, type LabelKind } from "./labels.js";
 import { registerV1CompatTools } from "./tools-v1-compat.js";
-import { addTeamMemberOnce, itilInput, setActors, teamMemberInput } from "./itil-input.js";
+import { addTeamMemberOnce, itilInput, setActors, teamMemberInput, timelineInput } from "./itil-input.js";
 import {
   // Entity
   listEntities, getEntity, createEntity, updateEntity, deleteEntity,
@@ -465,7 +466,9 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_add_followup",
     {
       title: "Add followup",
-      description: "Add a followup to a Ticket, Change or Problem.",
+      description:
+        "Add a followup to a Ticket, Change or Problem. Fields: content, is_private, request_type (request type ID); " +
+        "the v1 name requesttypes_id is accepted and converted.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
@@ -474,7 +477,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async ({ itemtype, itemId, input }) =>
-      jsonResult(await addFollowup(config, itemtype, itemId, input as Record<string, unknown>)),
+      jsonResult(await addFollowup(config, itemtype, itemId, timelineInput("followup", input as Record<string, unknown>))),
     ),
   );
 
@@ -482,7 +485,9 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_add_solution",
     {
       title: "Add solution",
-      description: "Add a solution to a Ticket, Change or Problem.",
+      description:
+        "Add a solution to a Ticket, Change or Problem. Fields: content, type (solution type ID); the v1 name " +
+        "solutiontypes_id is accepted and converted. GLPI refuses a second solution while one is pending approval.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
@@ -491,7 +496,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async ({ itemtype, itemId, input }) =>
-      jsonResult(await addSolution(config, itemtype, itemId, input as Record<string, unknown>)),
+      jsonResult(await addSolution(config, itemtype, itemId, timelineInput("solution", input as Record<string, unknown>))),
     ),
   );
 
@@ -499,7 +504,11 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_add_task",
     {
       title: "Add task",
-      description: "Add a task to a Ticket, Change or Problem.",
+      description:
+        "Add a task to a Ticket, Change or Problem. Fields: content, state (0 information, 1 to do, 2 done), duration " +
+        "(seconds), user_tech (technician user ID), group_tech (group ID), category (task category ID), is_private, " +
+        "planned_begin / planned_end. The v1 names actiontime, users_id_tech, groups_id_tech, taskcategories_id, begin " +
+        "and end are accepted and converted.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
@@ -508,7 +517,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async ({ itemtype, itemId, input }) =>
-      jsonResult(await addTask(config, itemtype, itemId, input as Record<string, unknown>)),
+      jsonResult(await addTask(config, itemtype, itemId, timelineInput("task", input as Record<string, unknown>))),
     ),
   );
 
@@ -520,12 +529,15 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
-        input: z.record(z.unknown()).describe('Validation data (e.g. { "users_id_validate": 5, "comment_submission": "Please review" })'),
+        input: z.record(z.unknown()).describe(
+          'Validation data: { "requested_approver_type": "User" | "Group", "requested_approver_id": <ID>, ' +
+            '"submission_comment": "Please review" }. users_id_validate, groups_id_validate and comment_submission are accepted.',
+        ),
       }),
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async ({ itemtype, itemId, input }) =>
-      jsonResult(await addValidation(config, itemtype, itemId, input as Record<string, unknown>)),
+      jsonResult(await addValidation(config, itemtype, itemId, timelineInput("validation", input as Record<string, unknown>))),
     ),
   );
 
@@ -538,12 +550,15 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
         validationId: itemIdSchema("Validation ID"),
-        input: z.record(z.unknown()).describe('Validation update (e.g. { "status": 3, "comment_validation": "Approved" })'),
+        input: z.record(z.unknown()).describe(
+          'Validation update: { "status": 3 (approved) | 4 (refused), "approval_comment": "Approved" }; comment_validation is accepted.',
+        ),
       }),
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async ({ itemtype, itemId, validationId, input }) =>
-      jsonResult(await updateValidation(config, itemtype, itemId, validationId, input as Record<string, unknown>)),
+      jsonResult(await updateValidation(config, itemtype, itemId, validationId,
+        timelineInput("validation_update", input as Record<string, unknown>))),
     ),
   );
 
@@ -879,11 +894,33 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_download_document",
     {
       title: "Download document",
-      description: "Download a document by ID. Returns the file content (may be base64 or raw text depending on type).",
+      description:
+        "Download a document by ID. Returns filename, mime and size, and the content: as text for text files " +
+        "(encoding utf8), as base64 otherwise. A file too large for one answer comes without content (truncated: true).",
       inputSchema: z.object({ documentId: itemIdSchema("Document ID") }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ documentId }) => jsonResult(await downloadDocument(config, documentId))),
+    wrap(async ({ documentId }) => {
+      const file = await downloadDocument(config, documentId);
+      const mime = file.contentType.split(";")[0].trim().toLowerCase();
+      let filename = file.filename;
+      if (!filename) {
+        const meta = (await getDocument(config, documentId).catch(() => undefined)) as Record<string, unknown> | undefined;
+        filename = typeof meta?.filename === "string" ? meta.filename : typeof meta?.name === "string" ? meta.name : undefined;
+      }
+      const isText = mime.startsWith("text/") || /json|xml|csv|javascript|yaml/.test(mime);
+      const head = { documentId: Number(documentId), filename: filename ?? null, mime, size: file.bytes.length };
+      const content = isText ? new TextDecoder("utf-8").decode(file.bytes) : Buffer.from(file.bytes).toString("base64");
+      const budget = MAX_RESPONSE_CHARS - 500;
+      if (content.length <= budget) return jsonResult({ ...head, encoding: isText ? "utf8" : "base64", content });
+      if (isText) {
+        return jsonResult({ ...head, encoding: "utf8", content: content.slice(0, budget), truncated: true });
+      }
+      return jsonResult({
+        ...head, truncated: true,
+        note: `File too large to return in one answer (${file.bytes.length} bytes); open it in GLPI (Documents, ID ${documentId}).`,
+      });
+    }),
   );
 
   // ===========================================================================

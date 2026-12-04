@@ -19,6 +19,8 @@
 import {
   BACKOFF_BASE,
   GlpiHttpError,
+  TIMEOUT_MS,
+  assertNotRedirect,
   MAX_RETRIES,
   backoffDelay,
   fetchFn,
@@ -325,7 +327,15 @@ export async function glpiV2Request<T = unknown>(
       }
 
       if (!text) return undefined as T;
-      return JSON.parse(text) as T;
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        // A 2xx that is not JSON (a file, an HTML page) is final: repeating the request gives the same bytes.
+        throw new GlpiV2ApiError(
+          `GLPI v2 ${method} ${path}: ${res.status} answer is not JSON (${text.slice(0, 40).replace(/\s+/g, " ")}…)`,
+          res.status, method, path,
+        );
+      }
     } catch (e) {
       // Typed GLPI answers (incl. a refused redirect) are final; only network errors retry.
       if (e instanceof GlpiHttpError) throw e;
@@ -754,8 +764,66 @@ export function createDocument(cfg: GlpiV2Config, data: Record<string, unknown>)
   return glpiV2Request<unknown>(cfg, "POST", "/Management/Document", data);
 }
 
-export function downloadDocument(cfg: GlpiV2Config, docId: number | string) {
-  return glpiV2Request<unknown>(cfg, "GET", `/Management/Document/${id(docId)}/Download`);
+export interface DownloadedFile {
+  bytes: Uint8Array;
+  contentType: string;
+  filename?: string;
+}
+
+/**
+ * GET /Management/Document/{id}/Download returns the file itself, not JSON. Read as bytes through the global (or
+ * injected) fetch: the core transport only exposes text(), which would mangle a binary file. Same guards as the
+ * core: GLPI_V2_URL host only, redirects refused, GLPI_TIMEOUT, token renewed once on 401.
+ */
+export async function downloadDocument(cfg: GlpiV2Config, docId: number | string): Promise<DownloadedFile> {
+  const path = `/Management/Document/${id(docId)}/Download`;
+  const url = resolveV2Url(cfg, "GET", path);
+  const impl: FetchImpl | undefined =
+    cfg.fetchImpl ?? (typeof globalThis.fetch === "function" ? (u, i) => globalThis.fetch(u, i) : undefined);
+  if (!impl) throw new Error("Downloading a document needs Node 18 or newer (global fetch).");
+  for (let attempt = 0; ; attempt++) {
+    const token = await getAccessToken(cfg);
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+    const timer = controller ? setTimeout(() => controller.abort(), TIMEOUT_MS) : undefined;
+    try {
+      const r = await impl(url, {
+        method: "GET",
+        headers: { Accept: "*/*", "User-Agent": "GLPI-MCP-V2/2.0 (mcp-server)", Authorization: `Bearer ${token}` },
+        redirect: "manual",
+        signal: controller?.signal,
+      } as RequestInit);
+      assertNotRedirect(
+        { ok: r.ok, status: r.status, statusText: r.statusText, location: r.headers?.get?.("location") ?? null,
+          type: r.type, text: () => r.text() } as Parameters<typeof assertNotRedirect>[0],
+        "GET", url,
+      );
+      if (r.status === 401 && attempt === 0) {
+        clearToken(cfg);
+        continue;
+      }
+      if (!r.ok) {
+        const text = await r.text().catch(() => "");
+        throw new GlpiV2ApiError(
+          `GLPI v2 GET ${path}: ${r.status} ${r.statusText}${text ? ` – ${text.slice(0, 500)}` : ""}`,
+          r.status, "GET", path,
+        );
+      }
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      const contentType = r.headers?.get?.("content-type") ?? "application/octet-stream";
+      const disposition = r.headers?.get?.("content-disposition") ?? "";
+      const star = disposition.match(/filename\*=(?:UTF-8'')?([^;]+)/i);
+      const plain = disposition.match(/filename="?([^";]+)"?/i);
+      let filename: string | undefined;
+      try {
+        filename = star ? decodeURIComponent(star[1].trim().replace(/^"|"$/g, "")) : plain?.[1]?.trim();
+      } catch {
+        filename = plain?.[1]?.trim();
+      }
+      return { bytes, contentType, filename };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 }
 
 // ===========================================================================

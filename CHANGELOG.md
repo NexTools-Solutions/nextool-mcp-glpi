@@ -5,6 +5,15 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.8.5] - 2026-12-04
+
+### Fixed
+- `glpi_v2_*` task, solution, followup and validation writes convert the v1 names (`actiontime`, `users_id_tech`,
+  `taskcategories_id`, `solutiontypes_id`, `users_id_validate`, `comment_submission`…), which the v2 API dropped
+  without an error or answered with HTTP 500.
+- `glpi_v2_download_document` returns the file (base64, or text for text files) instead of failing on a JSON parse.
+- A 2xx answer that is not JSON is no longer requested three times.
+
 ## [3.8.4] - 2026-12-04
 
 ### Fixed

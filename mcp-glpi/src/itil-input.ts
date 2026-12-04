@@ -155,3 +155,68 @@ export async function setActors(
   }
   return failed;
 }
+
+// ---------------------------------------------------------------------------
+// Timeline writes (task, solution, followup, validation): v1 names -> v2 schema
+// ---------------------------------------------------------------------------
+
+export type TimelineKind = "task" | "solution" | "followup" | "validation" | "validation_update";
+
+/**
+ * v1 name -> v2 property, per timeline item (GLPI 11.0 and 12.0 OpenAPI: TicketTask, Solution, Followup,
+ * TicketValidation). The v2 API answers 201 and drops a name it does not know: a task written with actiontime,
+ * users_id_tech and taskcategories_id was saved with no duration, technician or category.
+ */
+const TIMELINE_V1: Record<TimelineKind, Record<string, string>> = {
+  task: {
+    actiontime: "duration", users_id_tech: "user_tech", groups_id_tech: "group_tech",
+    taskcategories_id: "category", begin: "planned_begin", end: "planned_end",
+  },
+  solution: { solutiontypes_id: "type" },
+  followup: { requesttypes_id: "request_type" },
+  validation: { comment_submission: "submission_comment" },
+  validation_update: { comment_validation: "approval_comment" },
+};
+
+/** The parent is in the path; a parent written in the body is left out. */
+const PARENT_KEYS = ["itemtype", "items_id", "tickets_id", "changes_id", "problems_id"];
+
+export function timelineInput(kind: TimelineKind, input: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...input };
+  for (const [v1, v2] of Object.entries(TIMELINE_V1[kind])) {
+    if (!(v1 in out)) continue;
+    if (!(v2 in out)) out[v2] = out[v1];
+    delete out[v1];
+  }
+  if (kind !== "validation_update") {
+    for (const k of PARENT_KEYS) delete out[k];
+  }
+  if (typeof out.is_private === "number" || typeof out.is_private === "string") {
+    out.is_private = out.is_private === "true" || Number(out.is_private) === 1;
+  }
+  if (kind === "validation" && out.requested_approver_id === undefined) {
+    // GLPI 10 (users_id_validate / groups_id_validate) and GLPI 11 v1 (itemtype_target + items_id_target) shapes.
+    const user = positiveId(out.users_id_validate);
+    const group = positiveId(out.groups_id_validate);
+    const target = positiveId(out.items_id_target);
+    const targetType = typeof out.itemtype_target === "string" ? out.itemtype_target.trim().toLowerCase() : "";
+    if (user !== undefined) {
+      out.requested_approver_type = "User";
+      out.requested_approver_id = user;
+    } else if (group !== undefined) {
+      out.requested_approver_type = "Group";
+      out.requested_approver_id = group;
+    } else if (target !== undefined && (targetType === "user" || targetType === "group")) {
+      out.requested_approver_type = targetType === "user" ? "User" : "Group";
+      out.requested_approver_id = target;
+    }
+  }
+  if (kind === "validation") {
+    for (const k of ["users_id_validate", "groups_id_validate", "itemtype_target", "items_id_target"]) delete out[k];
+    if (typeof out.requested_approver_type === "string") {
+      const t = out.requested_approver_type.trim().toLowerCase();
+      if (t === "user" || t === "group") out.requested_approver_type = t === "user" ? "User" : "Group";
+    }
+  }
+  return out;
+}

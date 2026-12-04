@@ -4,6 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.8.5] - 2026-12-04
+
+### Fixed
+- `glpi_v2_add_task`, `glpi_v2_add_solution`, `glpi_v2_add_followup`, `glpi_v2_add_validation` and
+  `glpi_v2_update_validation` convert the v1 names models write to the v2 schema (GLPI 11 and 12): `actiontime` ->
+  `duration`, `users_id_tech` -> `user_tech`, `groups_id_tech` -> `group_tech`, `taskcategories_id` -> `category`,
+  `begin`/`end` -> `planned_begin`/`planned_end`, `solutiontypes_id` -> `type`, `requesttypes_id` -> `request_type`,
+  `users_id_validate` / `groups_id_validate` / `itemtype_target` + `items_id_target` -> `requested_approver_type` +
+  `requested_approver_id`, `comment_submission` -> `submission_comment`, `comment_validation` -> `approval_comment`.
+  The v2 API answered 201 and dropped them (a task was saved with no duration, technician or category), and the
+  validation example of the tool's own description got HTTP 500. `is_private` 0/1 becomes a boolean; a parent ID in
+  the body is left to the path. The descriptions now list the v2 fields.
+- `glpi_v2_download_document` never worked: it parsed the file as JSON, failed, and repeated the GET three times
+  (about 8.5 s). It now returns `filename`, `mime`, `size` and the content, as text for text files and base64
+  otherwise; a file larger than one answer comes without content and `truncated: true`.
+- A 2xx answer that is not JSON is reported at once (`answer is not JSON`) instead of being requested three times.
+
 ## [3.8.4] - 2026-12-04
 
 ### Fixed

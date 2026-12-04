@@ -257,6 +257,23 @@ Adding a member that is already on the item with the same role is also answered 
 parameters are invalid"), the same answer as for an ID that does not exist. `glpi_v2_add_team_member` reads the team
 after a 400 and reports a member already there as `already_member: true` (3.8.3).
 
+Timeline items follow the same rule (GLPI 11.0 and 12.0 schema). The v2 names, which the `glpi_v2_*` writes convert
+from the v1 ones since 3.8.5:
+
+| Item | v1 name | v2 name |
+|------|---------|---------|
+| Task | `actiontime` (seconds) | `duration` |
+| Task | `users_id_tech` / `groups_id_tech` | `user_tech` / `group_tech` |
+| Task | `taskcategories_id` | `category` |
+| Task | `begin` / `end` | `planned_begin` / `planned_end` |
+| Solution | `solutiontypes_id` | `type` |
+| Followup | `requesttypes_id` | `request_type` |
+| Validation | `users_id_validate` (GLPI 10), `itemtype_target` + `items_id_target` (GLPI 11 v1) | `requested_approver_type` (`User`/`Group`) + `requested_approver_id` |
+| Validation | `comment_submission` / `comment_validation` | `submission_comment` / `approval_comment` |
+
+`GET /Management/Document/{id}/Download` answers with the file itself, not JSON; `glpi_v2_download_document` returns
+it as base64 (or text for text files) since 3.8.5.
+
 **Advantages of v2:**
 - Single endpoint for all member types (users, groups, suppliers).
 - Consistent interface across Tickets, Changes, and Problems.
