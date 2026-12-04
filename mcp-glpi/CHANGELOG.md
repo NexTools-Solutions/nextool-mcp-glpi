@@ -4,6 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.8.2] - 2026-12-04
+
+### Fixed
+- `glpi_v2_create_ticket`, `glpi_v2_update_ticket` and the change and problem counterparts no longer lose the
+  category, location and requester a model writes with the v1 names. The v2 API answered 201/200 and dropped
+  `itilcategories_id`, `locations_id`, `entities_id`, `requesttypes_id` and `_users_id_*` without an error; they are
+  now converted to `category`, `location`, `entity`, `request_type`, and people (`_users_id_requester`,
+  `_users_id_assign`, `_groups_id_assign`…) are added through the team endpoint, with refusals listed in
+  `actors_not_set`. A ticket created without a requester gets the connected user as requester, as the GLPI form and
+  the v1 API do. The descriptions now say the v2 field names. Same conversion `v1Compat` already used, now shared
+  (`itil-input.ts`).
+- `glpi_v2_add_team_member` taught the v1 body in its description (`{ itemtype, items_id, type: 1 }`), which GLPI
+  answers with 500. It now documents `{ type, id, role }`, also accepts the v1 shapes, and refuses a body without
+  person or role before calling GLPI, saying the expected shape.
+- A POST answered with 5xx is no longer repeated (v1 and v2 clients): the item may already exist, and a refused body
+  failed three times with backoff (about 8 s) before the error reached the model.
+
 ## [3.8.1] - 2026-11-22
 
 ### Fixed

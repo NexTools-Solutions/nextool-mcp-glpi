@@ -314,7 +314,9 @@ export async function glpiV2Request<T = unknown>(
           `GLPI v2 ${method} ${path}: ${res.status} ${res.statusText}${text ? ` – ${text}` : ""}`,
           res.status, method, path,
         );
-        if (attempt < MAX_RETRIES && isRetryable(res.status)) {
+        // A POST that failed with 5xx may already have been written (the item exists, the
+        // answer broke): repeating it can duplicate the item, and a refused body fails again.
+        if (attempt < MAX_RETRIES && isRetryable(res.status) && !(method === "POST" && res.status >= 500)) {
           lastError = err;
           await sleep(backoffDelay(attempt));
           continue;

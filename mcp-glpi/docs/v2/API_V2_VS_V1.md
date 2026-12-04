@@ -237,16 +237,21 @@ POST   /api.php/v2/Assistance/Ticket/123/TeamMember     # add member
 DELETE /api.php/v2/Assistance/Ticket/123/TeamMember/456  # remove member
 ```
 
-The member data specifies the type:
+The member data specifies the member type, its ID and the role (GLPI 11 `ITILController::addTeamMember`):
 ```json
 {
-  "itemtype": "User",
-  "items_id": 5,
-  "type": 2
+  "type": "User",
+  "id": 5,
+  "role": "assigned"
 }
 ```
 
-Where `type`: 1=requester, 2=assigned, 3=observer.
+Where `type` is `User`, `Group` or `Supplier` and `role` is `requester`, `assigned` or `observer`. The v1-style body
+(`{ "itemtype": "User", "items_id": 5, "type": 2 }`) is answered with HTTP 500; `glpi_v2_add_team_member` converts it.
+
+The ticket itself has no requester field either: `itilcategories_id`, `locations_id`, `_users_id_requester` and other
+v1 names are dropped without an error by `POST`/`PATCH /Assistance/Ticket` (the v2 names are `category`, `location`,
+`entity`). The `glpi_v2_*` ITIL writes convert them and add people through `TeamMember`.
 
 **Advantages of v2:**
 - Single endpoint for all member types (users, groups, suppliers).

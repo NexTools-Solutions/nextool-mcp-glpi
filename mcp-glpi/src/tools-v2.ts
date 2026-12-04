@@ -9,6 +9,7 @@ import { itemIdSchema } from "./ids.js";
 import { TICKET_STATUS_FILTERS, normalizeStatuses, statusCodes } from "./ticket-lists.js";
 import { statusKind, v2Labels, withV2Labels, type LabelKind } from "./labels.js";
 import { registerV1CompatTools } from "./tools-v1-compat.js";
+import { itilInput, setActors, teamMemberInput } from "./itil-input.js";
 import {
   // Entity
   listEntities, getEntity, createEntity, updateEntity, deleteEntity,
@@ -59,6 +60,36 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       ? "GLPI_V2_URL, GLPI_V2_CLIENT_ID, GLPI_V2_CLIENT_SECRET, GLPI_V2_USERNAME and GLPI_V2_PASSWORD are required."
       : null,
   );
+
+  // ---------------------------------------------------------------------------
+  // ITIL writes: v1 field names converted, people through the team endpoint
+  // (see itil-input.ts: the v2 API drops unknown properties without an error)
+  // ---------------------------------------------------------------------------
+
+  const ITIL_FIELDS = "Fields use the v2 names: name, content, type (1=Incident, 2=Request), urgency, impact, priority, category (ITIL category ID), location (location ID), entity (entity ID), request_type. The v1 names itilcategories_id, locations_id, entities_id and requesttypes_id are accepted and converted. People: _users_id_requester, _users_id_assign, _users_id_observer, _groups_id_assign, _groups_id_observer (one ID or a list), added through the team after the write; any that GLPI refused are listed in actors_not_set.";
+  const ITIL_CREATE = { Ticket: createTicket, Change: createChange, Problem: createProblem } as const;
+  const ITIL_UPDATE = { Ticket: updateTicket, Change: updateChange, Problem: updateProblem } as const;
+
+  async function createItil(itemtype: ITILItemtype, input: Record<string, unknown>): Promise<unknown> {
+    const { data, actors } = itilInput(input);
+    const created = ((await ITIL_CREATE[itemtype](config, data)) ?? {}) as Record<string, unknown>;
+    const id = Number(created.id);
+    if (!Number.isInteger(id) || id <= 0) return created;
+    if (itemtype === "Ticket" && !actors.some((a) => a.role === "requester")) {
+      // The v2 API does not make the author the requester, as the GLPI form and the v1 API do.
+      const s = (await getSession(config).catch(() => null)) as { user_id?: unknown } | null;
+      if (typeof s?.user_id === "number") actors.unshift({ type: "User", id: s.user_id, role: "requester", key: "_users_id_requester" });
+    }
+    const failed = await setActors(config, itemtype, id, actors);
+    return failed.length ? { ...created, actors_not_set: failed } : created;
+  }
+
+  async function updateItil(itemtype: ITILItemtype, itemId: number | string, input: Record<string, unknown>): Promise<unknown> {
+    const { data, actors } = itilInput(input);
+    const updated = Object.keys(data).length ? await ITIL_UPDATE[itemtype](config, itemId, data) : { id: Number(itemId) };
+    const failed = await setActors(config, itemtype, itemId, actors);
+    return failed.length ? { ...(updated as Record<string, unknown>), actors_not_set: failed } : updated;
+  }
 
   // ---------------------------------------------------------------------------
   // Reusable schemas
@@ -235,27 +266,31 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_create_ticket",
     {
       title: "Create ticket",
-      description: "Create a new ticket. Fields: name (required), content, type, priority, urgency, impact, etc.",
+      description:
+        "Create a new ticket; name is required. " + ITIL_FIELDS +
+        " Without a requester, the connected user becomes the requester.",
       inputSchema: z.object({
-        input: z.record(z.unknown()).describe('Ticket data (e.g. { "name": "Issue", "content": "Details" })'),
+        input: z.record(z.unknown()).describe(
+          'Ticket data (e.g. { "name": "Issue", "content": "Details", "category": 3, "location": 2, "_users_id_requester": 5 })',
+        ),
       }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ input }) => jsonResult(await createTicket(config, input as Record<string, unknown>))),
+    wrap(async ({ input }) => jsonResult(await createItil("Ticket", input as Record<string, unknown>))),
   );
 
   server.registerTool(
     "glpi_v2_update_ticket",
     {
       title: "Update ticket",
-      description: "Update an existing ticket by ID.",
+      description: "Update an existing ticket by ID. " + ITIL_FIELDS,
       inputSchema: z.object({
         ticketId: itemIdSchema("Ticket ID"),
-        input: z.record(z.unknown()).describe("Fields to update"),
+        input: z.record(z.unknown()).describe('Fields to update (e.g. { "category": 3, "location": 2 })'),
       }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ ticketId, input }) => jsonResult(await updateTicket(config, ticketId, input as Record<string, unknown>))),
+    wrap(async ({ ticketId, input }) => jsonResult(await updateItil("Ticket", ticketId, input as Record<string, unknown>))),
   );
 
   server.registerTool(
@@ -307,27 +342,27 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_create_change",
     {
       title: "Create change",
-      description: "Create a new change request.",
+      description: "Create a new change request; name is required. " + ITIL_FIELDS,
       inputSchema: z.object({
-        input: z.record(z.unknown()).describe('Change data (e.g. { "name": "Server upgrade" })'),
+        input: z.record(z.unknown()).describe('Change data (e.g. { "name": "Server upgrade", "category": 3 })'),
       }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ input }) => jsonResult(await createChange(config, input as Record<string, unknown>))),
+    wrap(async ({ input }) => jsonResult(await createItil("Change", input as Record<string, unknown>))),
   );
 
   server.registerTool(
     "glpi_v2_update_change",
     {
       title: "Update change",
-      description: "Update an existing change by ID.",
+      description: "Update an existing change by ID. " + ITIL_FIELDS,
       inputSchema: z.object({
         changeId: itemIdSchema("Change ID"),
         input: z.record(z.unknown()).describe("Fields to update"),
       }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ changeId, input }) => jsonResult(await updateChange(config, changeId, input as Record<string, unknown>))),
+    wrap(async ({ changeId, input }) => jsonResult(await updateItil("Change", changeId, input as Record<string, unknown>))),
   );
 
   // ===========================================================================
@@ -362,27 +397,27 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_create_problem",
     {
       title: "Create problem",
-      description: "Create a new problem.",
+      description: "Create a new problem; name is required. " + ITIL_FIELDS,
       inputSchema: z.object({
-        input: z.record(z.unknown()).describe('Problem data (e.g. { "name": "Network outage" })'),
+        input: z.record(z.unknown()).describe('Problem data (e.g. { "name": "Network outage", "category": 3 })'),
       }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ input }) => jsonResult(await createProblem(config, input as Record<string, unknown>))),
+    wrap(async ({ input }) => jsonResult(await createItil("Problem", input as Record<string, unknown>))),
   );
 
   server.registerTool(
     "glpi_v2_update_problem",
     {
       title: "Update problem",
-      description: "Update an existing problem by ID.",
+      description: "Update an existing problem by ID. " + ITIL_FIELDS,
       inputSchema: z.object({
         problemId: itemIdSchema("Problem ID"),
         input: z.record(z.unknown()).describe("Fields to update"),
       }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ problemId, input }) => jsonResult(await updateProblem(config, problemId, input as Record<string, unknown>))),
+    wrap(async ({ problemId, input }) => jsonResult(await updateItil("Problem", problemId, input as Record<string, unknown>))),
   );
 
   // ===========================================================================
@@ -534,19 +569,23 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_add_team_member",
     {
       title: "Add team member",
-      description: "Add a user, group or supplier as a team member to an ITIL item.",
+      description:
+        "Add a user, group or supplier as a team member (requester, assigned or observer) to an ITIL item.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
         input: z.record(z.unknown()).describe(
-          'Member data (e.g. { "itemtype": "User", "items_id": 5, "type": 1 } where type 1=requester, 2=assigned, 3=observer)',
+          'Member data: { "type": "User" | "Group" | "Supplier", "id": <member ID>, "role": "requester" | "assigned" | "observer" }, ' +
+            'e.g. { "type": "User", "id": 5, "role": "requester" }',
         ),
       }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ itemtype, itemId, input }) =>
-      jsonResult(await addTeamMember(config, itemtype, itemId, input as Record<string, unknown>)),
-    ),
+    wrap(async ({ itemtype, itemId, input }) => {
+      const member = teamMemberInput(input as Record<string, unknown>);
+      await addTeamMember(config, itemtype, itemId, member);
+      return jsonResult({ ok: true, ...member });
+    }),
   );
 
   server.registerTool(

@@ -5,6 +5,14 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.8.2] - 2026-12-04
+
+### Fixed
+- `glpi_v2_*` ticket, change and problem writes no longer lose category, location and requester written with the v1
+  names (`itilcategories_id`, `locations_id`, `_users_id_requester`…), which the v2 API dropped without an error; a
+  ticket without a requester gets the connected user. `glpi_v2_add_team_member` documents and accepts
+  `{ type, id, role }` (the old example got HTTP 500). A POST answered with 5xx is no longer repeated.
+
 ## [3.8.1] - 2026-11-22
 
 ### Fixed

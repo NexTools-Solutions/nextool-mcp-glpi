@@ -13,6 +13,7 @@ import {
 } from "./glpi-v2-client.js";
 import { TICKET_STATUS } from "./assets-client.js";
 import { itemIdSchema } from "./ids.js";
+import { itilInput, setActors as setItilActors, type Actor } from "./itil-input.js";
 import { MY_TICKET_ROLES, TICKET_SORT_FIELDS, TICKET_STATUS_FILTERS, normalizeStatuses } from "./ticket-lists.js";
 
 const idSchema = () => itemIdSchema();
@@ -146,42 +147,6 @@ function timelineRow(e: Row): Row {
   };
 }
 
-/** v1 ticket input keys -> v2 property names (dropdowns accept the id as a number). */
-const INPUT_V2: Record<string, string> = {
-  entities_id: "entity",
-  itilcategories_id: "category",
-  locations_id: "location",
-  requesttypes_id: "request_type",
-  users_id_recipient: "user_recipient",
-};
-/** Actor keys of the v1 input (`_users_id_assign`, `_groups_id_observer`…): the v2 sets people through the team endpoint. */
-const ACTOR_KEY = /^_?(users|groups)_id_(requester|assign|observer)$/;
-const ACTOR_ROLE: Record<string, string> = { requester: "requester", assign: "assigned", observer: "observer" };
-
-interface Actor {
-  type: "User" | "Group";
-  id: number;
-  role: string;
-  key: string;
-}
-
-function ticketInput(input: Record<string, unknown>): { data: Record<string, unknown>; actors: Actor[] } {
-  const data: Record<string, unknown> = {};
-  const actors: Actor[] = [];
-  for (const [k, v] of Object.entries(input)) {
-    const m = ACTOR_KEY.exec(k);
-    if (!m) {
-      data[INPUT_V2[k] ?? k] = v;
-      continue;
-    }
-    for (const one of Array.isArray(v) ? v : [v]) {
-      const id = Number(one);
-      if (Number.isInteger(id) && id > 0) actors.push({ type: m[1] === "users" ? "User" : "Group", id, role: ACTOR_ROLE[m[2]], key: k });
-    }
-  }
-  return { data, actors };
-}
-
 /** v1 itemtype -> v2 collection, for the counts. */
 const COUNT_PATH: Record<string, string> = {
   Ticket: "/Assistance/Ticket",
@@ -235,17 +200,7 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
   }
 
   /** Adds people to a ticket through the team endpoint; returns the ones GLPI refused. */
-  async function setActors(ticketId: number | string, actors: Actor[]): Promise<{ field: string; id: number; error: string }[]> {
-    const failed: { field: string; id: number; error: string }[] = [];
-    for (const a of actors) {
-      try {
-        await addTeamMember(config, "Ticket", ticketId, { type: a.type, id: a.id, role: a.role });
-      } catch (e) {
-        failed.push({ field: a.key, id: a.id, error: e instanceof Error ? e.message.slice(0, 200) : String(e) });
-      }
-    }
-    return failed;
-  }
+  const setActors = (ticketId: number | string, actors: Actor[]) => setItilActors(config, "Ticket", ticketId, actors);
 
   async function timeline(itemtype: ITILItemtype, itemId: number | string): Promise<Row[]> {
     const raw = await listTimeline(config, itemtype, itemId);
@@ -385,7 +340,7 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
       outputSchema: outData(),
     },
     wrap(async ({ input }) => {
-      const { data, actors } = ticketInput(input as Record<string, unknown>);
+      const { data, actors } = itilInput(input as Record<string, unknown>);
       const created = ((await createTicket(config, data)) ?? {}) as Row;
       const ticketId = Number(created.id);
       if (!Number.isInteger(ticketId) || ticketId <= 0) return jsonResult({ data: created });
@@ -407,7 +362,7 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
       outputSchema: outData(),
     },
     wrap(async ({ ticketId, input }) => {
-      const { data, actors } = ticketInput(input as Record<string, unknown>);
+      const { data, actors } = itilInput(input as Record<string, unknown>);
       const updated = Object.keys(data).length ? await updateTicket(config, ticketId, data) : undefined;
       const failed = await setActors(ticketId, actors);
       // Read again when people changed (or nothing else did): the answer shows the ticket as it is now.
