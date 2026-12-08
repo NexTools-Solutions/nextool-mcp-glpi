@@ -147,7 +147,15 @@ import {
   ticketStats,
   updateAsset,
   updateReservation,
+  assetHistory,
+  assetItilLinks,
+  ITIL_LINK_KINDS,
+  searchAssets,
+  ticketItems,
+  addTicketItem,
+  deleteTicketItem,
 } from "./assets-client.js";
+import { ASSET_SEARCH_DESCRIPTION, assetSearchInput, assetSearchOutput, ticketItemtypeSchema } from "./asset-tool-schemas.js";
 import {
   createWebhook,
   deleteWebhook,
@@ -1690,8 +1698,9 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
         "asset record plus the devices and disks sections by default; when GLPI has inventoried them, these " +
         "sections include the operating system, processors, memory and storage. Request the softwares or " +
         "networkports section only when the user asks for installed software or network interfaces because " +
-        "those lists can be large. Use glpi_get_asset when only the base asset record is needed. This tool " +
-        "does not modify the asset.",
+        "those lists can be large. Use glpi_get_asset when only the base asset record is needed. For what changed " +
+        "on the asset (who, when, old and new value) use glpi_list_asset_history; for the changes, problems and " +
+        "tickets linked to it use glpi_list_asset_itil. This tool does not modify the asset.",
       inputSchema: z.object({
         asset_type: assetTypeSchema,
         assetId: idSchema(),
@@ -1714,6 +1723,126 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
         data: (await getAssetDetails(config, asset_type, assetId, sections, max_items_per_section)) ?? {},
       }),
     ),
+  );
+
+  const startSchema = z.number().int().min(0).optional().describe("Offset of the first entry (default 0)");
+  const pageSchema = z.number().int().min(1).max(100).optional().describe("Entries per page, 1 to 100 (default 25)");
+
+  server.registerTool(
+    "glpi_list_asset_history",
+    {
+      title: "List asset history",
+      description:
+        "Read-only. What changed on one asset and when: GLPI's History tab, newest first. Each entry has the date, " +
+        "the user who made the change, the field, the action (field update, component added, software installed, " +
+        "item linked...) and the old and new values, cut to 500 characters. `more` says whether older entries " +
+        "exist; page with start. Needs the History right of the profile: without it the answer says so instead " +
+        "of an empty list. For the changes, problems and tickets linked to the asset use glpi_list_asset_itil.",
+      inputSchema: z.object({
+        asset_type: assetTypeSchema,
+        assetId: idSchema(),
+        start: startSchema,
+        limit: pageSchema,
+      }),
+      outputSchema: z.object({ data: z.unknown(), more: z.boolean().optional() }),
+    },
+    wrap(async ({ asset_type, assetId, start, limit }) => {
+      const r = await assetHistory(config, asset_type, assetId, { start, limit });
+      return jsonResult({ data: r.rows, more: r.more });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_list_asset_itil",
+    {
+      title: "List ITIL items linked to an asset",
+      description:
+        "Read-only. Changes, problems and tickets linked to one asset (the Changes, Problems and Tickets tabs of " +
+        "the asset), newest first: type, ID, title, status and dates. Only the items the connected user may see; " +
+        "a type the profile cannot read at all is listed in not_allowed. Filter with kind. Use the IDs with the " +
+        "change, problem or ticket tools for details. For what changed on the asset itself use " +
+        "glpi_list_asset_history.",
+      inputSchema: z.object({
+        asset_type: assetTypeSchema,
+        assetId: idSchema(),
+        kind: z.enum(ITIL_LINK_KINDS).optional().describe("Only this type: change, problem or ticket (default: all three)"),
+        start: startSchema,
+        limit: pageSchema,
+      }),
+      outputSchema: z.object({
+        data: z.unknown(),
+        total: z.number().optional(),
+        truncated: z.boolean().optional(),
+        not_allowed: z.array(z.string()).optional(),
+      }),
+    },
+    wrap(async ({ asset_type, assetId, kind, start, limit }) => {
+      const r = await assetItilLinks(config, asset_type, assetId, { kind, start, limit });
+      return jsonResult({ data: r.rows, total: r.total, truncated: r.truncated, not_allowed: r.not_allowed });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_search_assets",
+    {
+      title: "Search assets",
+      description: ASSET_SEARCH_DESCRIPTION("glpi_get_asset_details", "glpi_list_ticket_items"),
+      inputSchema: assetSearchInput(assetTypeSchema),
+      outputSchema: assetSearchOutput,
+    },
+    wrap(async (q) => {
+      const r = await searchAssets(config, q);
+      return jsonResult({ data: r.rows, total: r.total, truncated: r.truncated, not_allowed: r.not_allowed });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_list_ticket_items",
+    {
+      title: "List ticket items",
+      description:
+        "Read-only. The assets and other items linked to one ticket (GLPI's Items tab): link_id, itemtype, items_id, " +
+        "name, serial and inventory number (otherserial). Items the connected user cannot see are not shown, only " +
+        "counted in hidden. link_id identifies the link for unlinking; link an item with glpi_add_ticket_item.",
+      inputSchema: z.object({ ticketId: idSchema() }),
+      outputSchema: z.object({ data: z.unknown(), hidden: z.number().optional() }),
+    },
+    wrap(async ({ ticketId }) => {
+      const r = await ticketItems(config, ticketId);
+      return jsonResult({ data: r.rows, hidden: r.hidden });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_add_ticket_item",
+    {
+      title: "Link item to ticket",
+      description:
+        "Link an asset (or another item GLPI allows on tickets) to a ticket, as in the ticket's Items tab. Find the " +
+        "asset first with glpi_search_assets. An item already on the ticket is answered with already_linked: true, " +
+        "not linked twice. GLPI refuses it on a closed ticket or without the right to change the ticket's items.",
+      inputSchema: z.object({
+        ticketId: idSchema(),
+        itemtype: ticketItemtypeSchema,
+        items_id: idSchema().describe("ID of the item to link"),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ ticketId, itemtype, items_id }) =>
+      jsonResult({ data: await addTicketItem(config, ticketId, itemtype, items_id) })),
+  );
+
+  server.registerTool(
+    "glpi_delete_ticket_item",
+    {
+      title: "Unlink item from ticket",
+      description:
+        "Remove one item from a ticket by its link ID (link_id from glpi_list_ticket_items). Only the link goes: " +
+        "the asset itself is not touched.",
+      inputSchema: z.object({ ticketId: idSchema(), linkId: idSchema().describe("Item_Ticket link ID (link_id)") }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ ticketId, linkId }) => jsonResult({ data: await deleteTicketItem(config, ticketId, linkId) })),
   );
 
   server.registerTool(

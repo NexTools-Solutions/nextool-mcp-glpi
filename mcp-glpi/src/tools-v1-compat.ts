@@ -9,9 +9,13 @@ import {
   listUsers, getUser, listGroups, getGroup, listEntities, getEntity,
   listITILCategories, getITILCategory, listLocations, getLocation,
   listDocuments, getDocument, listKBArticles, getKBArticle, listKBCategories, getKBCategory,
-  countCollection,
+  countCollection, listAssetsV2, getAssetV2, assetHistoryV2, assetItilV2,
 } from "./glpi-v2-client.js";
-import { TICKET_STATUS } from "./assets-client.js";
+import { ASSET_TYPES, DEFAULT_DETAIL_SECTIONS, DETAIL_SECTIONS, ITIL_LINK_KINDS, TICKET_STATUS, type DetailSection } from "./assets-client.js";
+import { ASSET_SEARCH_DESCRIPTION, assetSearchInput, assetSearchOutput, ticketItemtypeSchema } from "./asset-tool-schemas.js";
+import {
+  addTicketItemV2, assetDetailsV2, removeTicketItemV2, searchAssetsV2, ticketItemsV2, type V2DetailSection,
+} from "./assets-v2.js";
 import { itemIdSchema } from "./ids.js";
 import { addTeamMemberOnce, itilInput, setActors as setItilActors, type Actor } from "./itil-input.js";
 import { MY_TICKET_ROLES, TICKET_SORT_FIELDS, TICKET_STATUS_FILTERS, normalizeStatuses } from "./ticket-lists.js";
@@ -32,12 +36,14 @@ const idSchema = () => itemIdSchema();
  * Covered (the `core` preset of the v1 family): tickets (list, my tickets, get,
  * create, update, counts per status), followups, solution, tasks, validations,
  * timeline, ticket people, changes and problems (read), users, groups,
- * entities, ITIL categories, locations, documents, knowledge base and the
- * session. Rows keep the v1 names where the tool built them before (tickets,
- * timeline); the plain catalogue reads return the v2 item as it is.
+ * entities, ITIL categories, locations, documents, knowledge base, the
+ * session, assets (list, get, search, details; history, linked ITIL items and
+ * the items of a ticket through the NexTool MCP Connect module, as GLPI's API v2
+ * has no such route). Rows keep the v1 names where the tool built them before
+ * (tickets, timeline); the plain catalogue reads return the v2 item as it is.
  *
- * Not possible on the v2 API (generic search with criteria, assets,
- * reservations, document links, followup templates): those names are
+ * Not possible on the v2 API (generic search with criteria, reservations,
+ * document links, followup templates): those names are
  * registered too and answer with one sentence saying so and naming the closest
  * tool, which a model can act on; "tool not found" cannot.
  */
@@ -163,15 +169,28 @@ const COUNT_PATH: Record<string, string> = {
 /** Item types whose listing carries the trash flag: counts leave deleted items out, as the v1 search does. */
 const HAS_TRASH = new Set(["Ticket", "Change", "Problem", "User", "Document"]);
 
+/** v1 detail sections -> the v2 sections that hold them; network ports, documents and notes have none. */
+const V1_DETAIL_TO_V2: Record<DetailSection, V2DetailSection[]> = {
+  devices: ["operating_system", "components"],
+  disks: ["volumes"],
+  softwares: ["software"],
+  infocoms: ["infocom"],
+  networkports: [],
+  documents: [],
+  notes: [],
+};
+
+export function v1DetailSections(sections: readonly DetailSection[]): { v2Sections: V2DetailSection[]; missing: DetailSection[] } {
+  const v2Sections = [...new Set(sections.flatMap((s) => V1_DETAIL_TO_V2[s]))];
+  return { v2Sections, missing: sections.filter((s) => V1_DETAIL_TO_V2[s].length === 0) };
+}
+
 const V2_ONLY = "This connection reaches GLPI through API v2, where this is not available.";
 /** v1 tools with no v2 counterpart: the sentence a model gets instead of "tool not found". */
 const UNSUPPORTED: Record<string, string> = {
   glpi_search: `${V2_ONLY} Generic search with criteria does not exist there. Use glpi_list_tickets (status filter), glpi_list_my_tickets, glpi_list_changes, glpi_list_problems, glpi_list_users or glpi_list_knowbase_items instead.`,
   glpi_list_search_options: `${V2_ONLY} Search options belong to the generic search, which API v2 does not have.`,
   glpi_search_user_by_email: `${V2_ONLY} Use glpi_list_users and look the person up by name.`,
-  glpi_list_assets: `${V2_ONLY} Assets are not reachable through this connection.`,
-  glpi_get_asset: `${V2_ONLY} Assets are not reachable through this connection.`,
-  glpi_get_asset_details: `${V2_ONLY} Assets are not reachable through this connection.`,
   glpi_list_reservation_items: `${V2_ONLY} Reservations are not reachable through this connection.`,
   glpi_list_reservations: `${V2_ONLY} Reservations are not reachable through this connection.`,
   glpi_get_reservation: `${V2_ONLY} Reservations are not reachable through this connection.`,
@@ -831,6 +850,194 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
         data: { total, by_status, other_status_count: other, counts_consistent, ...(notes.length ? { note: notes.join(" ") } : {}) },
       });
     }),
+  );
+
+  // ===========================================================================
+  // Assets: /Assets/{itemtype}; history and linked ITIL items via NexTool MCP Connect
+  // ===========================================================================
+
+  const assetTypeSchema = z
+    .enum(ASSET_TYPES)
+    .describe("Asset itemtype, e.g. Computer, Monitor, Printer, NetworkEquipment, Phone, Peripheral, Software");
+  const startSchema = z.number().int().min(0).optional().describe("Offset of the first entry (default 0)");
+  const pageSchema = z.number().int().min(1).max(100).optional().describe("Entries per page, 1 to 100 (default 25)");
+
+  server.registerTool(
+    "glpi_list_assets",
+    {
+      title: "List assets",
+      description:
+        "List assets of a given type (Computer, Monitor, Printer, NetworkEquipment, Peripheral, Phone, Software, " +
+        "Rack, Enclosure) visible to the connected user.",
+      inputSchema: z.object({ asset_type: assetTypeSchema, range: rangeSchema, expand_dropdowns: expandSchema }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ asset_type, range }) => {
+      const r = parseRange(range) ?? { start: 0, limit: 50 };
+      const rows = await listAssetsV2(config, asset_type, { start: r.start, limit: Math.min(r.limit, PAGE) });
+      return jsonResult({ data: Array.isArray(rows) ? rows : [] });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_get_asset",
+    {
+      title: "Get asset",
+      description: "Retrieve a single asset by type and ID.",
+      inputSchema: z.object({ asset_type: assetTypeSchema, assetId: idSchema(), expand_dropdowns: expandSchema }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ asset_type, assetId }) => jsonResult({ data: (await getAssetV2(config, asset_type, assetId)) ?? {} })),
+  );
+
+  server.registerTool(
+    "glpi_list_asset_history",
+    {
+      title: "List asset history",
+      description:
+        "Read-only. What changed on one asset and when: GLPI's History tab, newest first, with date, user, field, " +
+        "action and the old and new values (cut to 500 characters). `more` says whether older entries exist; page " +
+        "with start. Needs the NexTool MCP Connect module on the GLPI and the History right of the profile. For the " +
+        "changes, problems and tickets linked to the asset use glpi_list_asset_itil.",
+      inputSchema: z.object({ asset_type: assetTypeSchema, assetId: idSchema(), start: startSchema, limit: pageSchema }),
+      outputSchema: z.object({ data: z.unknown(), more: z.boolean().optional() }),
+    },
+    wrap(async ({ asset_type, assetId, start, limit }) => {
+      const r = ((await assetHistoryV2(config, asset_type, assetId, { start, limit })) ?? {}) as Row;
+      const rows = Array.isArray(r.rows) ? r.rows : [];
+      const total = typeof r.total === "number" ? r.total : rows.length;
+      return jsonResult({ data: rows, more: (start ?? 0) + rows.length < total });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_list_asset_itil",
+    {
+      title: "List ITIL items linked to an asset",
+      description:
+        "Read-only. Changes, problems and tickets linked to one asset, newest first: type, ID, title, status and " +
+        "dates, only the items the connected user may see; a type the profile cannot read at all is listed in " +
+        "not_allowed. Filter with kind. Needs the NexTool MCP Connect module on the GLPI. For what changed on the " +
+        "asset itself use glpi_list_asset_history.",
+      inputSchema: z.object({
+        asset_type: assetTypeSchema,
+        assetId: idSchema(),
+        kind: z.enum(ITIL_LINK_KINDS).optional().describe("Only this type: change, problem or ticket (default: all three)"),
+        start: startSchema,
+        limit: pageSchema,
+      }),
+      outputSchema: z.object({
+        data: z.unknown(),
+        total: z.number().optional(),
+        truncated: z.boolean().optional(),
+        not_allowed: z.array(z.string()).optional(),
+      }),
+    },
+    wrap(async ({ asset_type, assetId, kind, start, limit }) => {
+      const r = ((await assetItilV2(config, asset_type, assetId, { kind, start, limit })) ?? {}) as Row;
+      const rows = Array.isArray(r.rows) ? r.rows : [];
+      return jsonResult({
+        data: rows,
+        total: typeof r.total === "number" ? r.total : rows.length,
+        truncated: r.truncated === true,
+        not_allowed: Array.isArray(r.not_allowed) ? (r.not_allowed as string[]) : [],
+      });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_get_asset_details",
+    {
+      title: "Get asset details",
+      description:
+        "Read-only. One asset with what GLPI inventoried on it: devices (operating system and components: " +
+        "processors, memory, drives...) and disks by default; ask for softwares or infocoms (purchase, warranty) " +
+        "when the user wants them. The sections come under _operating_system, _components, _volumes, _software and " +
+        "_infocom. Network ports, documents and notes are not reachable through this connection. " +
+        "Use glpi_get_asset when only the record is needed.",
+      inputSchema: z.object({
+        asset_type: assetTypeSchema,
+        assetId: idSchema(),
+        sections: z.array(z.enum(DETAIL_SECTIONS)).optional().describe("Sections to include (default: devices and disks)"),
+        max_items_per_section: z.number().int().min(1).max(100).optional().describe("Rows kept per section (default 25)"),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ asset_type, assetId, sections, max_items_per_section }) => {
+      const { v2Sections, missing } = v1DetailSections(sections?.length ? sections : DEFAULT_DETAIL_SECTIONS);
+      const { asset, ...sectionsFound } = await assetDetailsV2(config, asset_type, assetId, v2Sections, max_items_per_section ?? 25);
+      if (missing.length) {
+        const note = `Not reachable through this connection (GLPI API v2): ${missing.join(", ")}.`;
+        sectionsFound.note = sectionsFound.note ? `${sectionsFound.note} ${note}` : note;
+      }
+      // The v1 shape: the asset's fields, then each section under a key starting with "_" (kept by the field filter).
+      const data: Row = { ...((asset ?? {}) as Row) };
+      for (const [k, v] of Object.entries(sectionsFound)) data[`_${k}`] = v;
+      return jsonResult({ data });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_search_assets",
+    {
+      title: "Search assets",
+      description: ASSET_SEARCH_DESCRIPTION("glpi_get_asset_details", "glpi_list_ticket_items"),
+      inputSchema: assetSearchInput(assetTypeSchema),
+      outputSchema: assetSearchOutput,
+    },
+    wrap(async (q) => {
+      const r = await searchAssetsV2(config, q);
+      return jsonResult({ data: r.rows, total: r.total, truncated: r.truncated, not_allowed: r.not_allowed });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_list_ticket_items",
+    {
+      title: "List ticket items",
+      description:
+        "Read-only. The assets and other items linked to one ticket (GLPI's Items tab): link_id, itemtype, items_id, " +
+        "name, serial and inventory number (otherserial); items the connected user cannot see are only counted in " +
+        "hidden. Needs the NexTool MCP Connect module on the GLPI. Link an item with glpi_add_ticket_item.",
+      inputSchema: z.object({ ticketId: idSchema() }),
+      outputSchema: z.object({ data: z.unknown(), hidden: z.number().optional() }),
+    },
+    wrap(async ({ ticketId }) => {
+      const r = ((await ticketItemsV2(config, ticketId)) ?? {}) as Row;
+      return jsonResult({ data: Array.isArray(r.rows) ? r.rows : [], hidden: typeof r.hidden === "number" ? r.hidden : 0 });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_add_ticket_item",
+    {
+      title: "Link item to ticket",
+      description:
+        "Link an asset (or another item GLPI allows on tickets) to a ticket. Find the asset first with " +
+        "glpi_search_assets. An item already on the ticket is answered with already_linked: true. Needs the " +
+        "NexTool MCP Connect module on the GLPI.",
+      inputSchema: z.object({
+        ticketId: idSchema(),
+        itemtype: ticketItemtypeSchema,
+        items_id: itemIdSchema("ID of the item to link"),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ ticketId, itemtype, items_id }) =>
+      jsonResult({ data: await addTicketItemV2(config, ticketId, itemtype, items_id) })),
+  );
+
+  server.registerTool(
+    "glpi_delete_ticket_item",
+    {
+      title: "Unlink item from ticket",
+      description:
+        "Remove one item from a ticket by its link ID (link_id from glpi_list_ticket_items). Only the link goes: " +
+        "the asset itself is not touched. Needs the NexTool MCP Connect module on the GLPI.",
+      inputSchema: z.object({ ticketId: idSchema(), linkId: idSchema().describe("Item link ID (link_id)") }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ ticketId, linkId }) => jsonResult({ data: await removeTicketItemV2(config, ticketId, linkId) })),
   );
 
   // ===========================================================================

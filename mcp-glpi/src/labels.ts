@@ -12,7 +12,7 @@
  * (Ticket/Problem/Change::getAllStatusArray, Ticket::getTicketTypeName,
  * CommonITILObject::getPriorityName/getUrgencyName/getImpactName, the actor
  * role labels, CommonITILValidation::getAllStatusArray, Planning::getState for
- * the task state) and their translations
+ * the task state, Log::getLinkedActionLabel for the history actions) and their translations
  * in glpi-project/glpi locales/*.po (11.0/bugfixes). A language without a table
  * falls back to its family (es_MX -> es_ES), then to GLPI's English.
  */
@@ -30,7 +30,8 @@ export type LabelKind =
   | "priority"
   | "urgency"
   | "impact"
-  | "task_state";
+  | "task_state"
+  | "history_action";
 
 export type LabelTable = Readonly<Record<LabelKind, Readonly<Record<number, string>>>>;
 
@@ -46,6 +47,7 @@ export const LABELS: Readonly<Record<string, LabelTable>> = {
     urgency: { 1: "Very low", 2: "Low", 3: "Medium", 4: "High", 5: "Very high" },
     impact: { 1: "Very low", 2: "Low", 3: "Medium", 4: "High", 5: "Very high" },
     task_state: { 0: "Information", 1: "To do", 2: "Done" },
+    history_action: { 0: "Update", 1: "Add a component", 2: "Change a component", 3: "Delete a component", 4: "Install a software", 5: "Uninstall a software", 6: "Disconnect an item", 7: "Connect an item", 8: "Lock a component", 9: "Unlock a component", 13: "Delete the item", 14: "Restore the item", 15: "Add a link with an item", 16: "Delete a link with an item", 17: "Add an item", 18: "Update an item", 19: "Delete an item", 20: "Add the item", 21: "Update a link with an item", 22: "Lock a link with an item", 23: "Lock an item", 24: "Unlock a link with an item", 25: "Unlock an item", 26: "Lock the item", 27: "Unlock the item", 28: "Send a queued webhook" },
   },
   "pt_BR": {
     ticket_status: { 1: "Novo", 2: "Em atendimento (atribuído)", 3: "Em atendimento (planejado)", 4: "Pendente", 5: "Solucionado", 6: "Fechado", 10: "Aprovação" },
@@ -58,6 +60,7 @@ export const LABELS: Readonly<Record<string, LabelTable>> = {
     urgency: { 1: "Muito Baixa", 2: "Baixa", 3: "Média", 4: "Alta", 5: "Muito Alta" },
     impact: { 1: "Muito Baixo", 2: "Baixo", 3: "Médio", 4: "Alto", 5: "Muito alto" },
     task_state: { 0: "Informação", 1: "A fazer", 2: "Feito" },
+    history_action: { 0: "Atualizar", 1: "Adicionar um componente", 2: "Alterar um componente", 3: "Excluir um componente", 4: "Instalar um software", 5: "Desinstalar um software", 6: "Desconectar um item", 7: "Conectar um item", 8: "Bloquear um componente", 9: "Desbloquear um componente", 13: "Excluir o item", 14: "Restaurar o item", 15: "Adicionar um relacionamento com um item", 16: "Excluir um link com um item", 17: "Adiciona um item", 18: "Atualização de um item", 19: "Excluir um item", 20: "Adicionar o item", 21: "Atualizar um link com um item", 22: "Bloqueia um vínculo com um item", 23: "Bloqueia um item", 24: "Desbloqueia um vínculo com um item", 25: "Desbloqueia um item", 26: "Bloqueio do item", 27: "Desbloqueio do item", 28: "Enviar uma webhook agendada" },
   },
   "pt_PT": {
     ticket_status: { 1: "Novo", 2: "A processar (atribuído)", 3: "A processar (planeado)", 4: "Aguardando", 5: "Resolvido", 6: "Encerrado", 10: "Aprovação" },
@@ -70,6 +73,7 @@ export const LABELS: Readonly<Record<string, LabelTable>> = {
     urgency: { 1: "Muito Baixo", 2: "Baixo", 3: "Médio", 4: "Alto", 5: "Muito Alto" },
     impact: { 1: "Muito Baixo", 2: "Baixo", 3: "Médio", 4: "Alto", 5: "Muito Alto" },
     task_state: { 0: "Informação", 1: "Por fazer", 2: "Feito" },
+    history_action: { 0: "Atualizar", 1: "Adicionar um componente", 2: "Alterar um componente", 3: "Eliminar um componente", 4: "Instalar um software", 5: "Desinstalar um software", 6: "Desligar um item", 7: "Ligar um item", 8: "Bloquear um componente", 9: "Desbloquear um componente", 13: "Eliminar o item", 14: "Restaurar item", 15: "Adicionar uma ligação com um item", 16: "Apaga uma ligação com um item", 17: "Adicionar um item", 18: "Atualizar um item", 19: "Eliminar um item", 20: "Adicionar o item", 21: "Atualizar um link com um item", 22: "Bloqueia uma ligação com um item", 23: "Bloquear um Item", 24: "Desbloqueia uma ligação com um item", 25: "Desbloquear um Item", 26: "Bloquear o item", 27: "Desbloquear o item", 28: "Enviar um webhook em fila" },
   },
   "es_ES": {
     ticket_status: { 1: "Nuevo", 2: "En curso (asignado)", 3: "En curso (planificada)", 4: "En espera", 5: "Resuelto", 6: "Cerrado", 10: "Aprobación" },
@@ -82,6 +86,7 @@ export const LABELS: Readonly<Record<string, LabelTable>> = {
     urgency: { 1: "Muy baja", 2: "Baja", 3: "Media", 4: "Alta", 5: "Muy alta" },
     impact: { 1: "Muy bajo", 2: "Bajo", 3: "Medio", 4: "Alto", 5: "Muy alto" },
     task_state: { 0: "Information", 1: "Por hacer", 2: "Hecho" },
+    history_action: { 0: "Actualizar", 1: "Agregar un componente", 2: "Cambiar un componente", 3: "Eliminar un componente", 4: "Instalar un software", 5: "Desinstalar un software", 6: "Desconectar un elemento", 7: "Conectar un elemento", 8: "Bloquear un componente", 9: "Desbloquear un componente", 13: "Suprimir el elemento", 14: "Restablecer el elemento", 15: "Añadir un enlace con un elemento", 16: "Suprimir un enlace con un elemento", 17: "Añadir elemento", 18: "Actualizar un elemento", 19: "Suprimir el elemento", 20: "Añadir el elemento", 21: "Actualizar un enlace con un elemento", 22: "Bloquear un enlace con un elemento", 23: "Bloquear un elemento", 24: "Desbloquear un enlace con un elemento", 25: "Desbloquear un elemento", 26: "Bloquear el elemento", 27: "Desbloquear el elemento", 28: "Enviar un webhook en cola" },
   },
   "fr_FR": {
     ticket_status: { 1: "Nouveau", 2: "En cours (Attribué)", 3: "En cours (Planifié)", 4: "En attente", 5: "Résolu", 6: "Clos", 10: "Validation" },
@@ -94,6 +99,7 @@ export const LABELS: Readonly<Record<string, LabelTable>> = {
     urgency: { 1: "Très basse", 2: "Basse", 3: "Moyenne", 4: "Haute", 5: "Très haute" },
     impact: { 1: "Très bas", 2: "Bas", 3: "Moyen", 4: "Haut", 5: "Très haut" },
     task_state: { 0: "Information", 1: "A faire", 2: "Fait" },
+    history_action: { 0: "Mettre à jour", 1: "Ajouter un composant", 2: "Modifier un composant", 3: "Supprimer un composant", 4: "Installer un logiciel", 5: "Désinstaller un logiciel", 6: "Déconnecter un élément", 7: "Connecter un élément", 8: "Verrouiller un composant", 9: "Déverrouiller un composant", 13: "Supprimer l'élément", 14: "Restaurer l'élément", 15: "Ajout d'un lien avec un élément", 16: "Supprimer un lien avec un élément", 17: "Ajout d'un élément", 18: "Mise à jour d'un élément", 19: "Supprimer un élément", 20: "Ajouter l'élément", 21: "Mise à jour d'un lien avec un élément", 22: "Verrouiller un lien avec un élément", 23: "Verrouiller un élément", 24: "Déverrouiller un lien avec un élément", 25: "Déverrouiller un élément", 26: "Verrouiller l'élément", 27: "Déverrouiller l'élément", 28: " Envoyer un webhook en attente" },
   },
   "it_IT": {
     ticket_status: { 1: "Nuova", 2: "In lavorazione (assegnata)", 3: "In lavorazione (pianificata)", 4: "In sospeso", 5: "Risolto", 6: "Chiusa", 10: "Convalida" },
@@ -106,6 +112,7 @@ export const LABELS: Readonly<Record<string, LabelTable>> = {
     urgency: { 1: "Molto bassa", 2: "Bassa", 3: "Media", 4: "Alta", 5: "Molto alta" },
     impact: { 1: "Molto basso", 2: "Basso", 3: "Medio", 4: "Alto", 5: "Molto alto" },
     task_state: { 0: "Informazione", 1: "Da fare", 2: "Fatto" },
+    history_action: { 0: "Aggiorna", 1: "Aggiungi componente: %s", 2: "Modifica un componente ", 3: "Elimina un componente", 4: "Installa un software", 5: "Disinstalla un software", 6: "Disconnetti un elemento", 7: "Connetti un elemento", 8: "Blocca un componente", 9: "Sblocca un componente", 13: "Elimina l'elemento", 14: "Ripristina l'elemento", 15: "Aggiunto un collegamento con un elemento", 16: "Elimina un collegamento con un elemento", 17: "Aggiungi un elemento", 18: "Aggiorna un elemento", 19: "Elimina elemento", 20: "Aggiunta dell'elemento", 21: "Aggiorna un collegamento con un oggetto", 22: "Blocca un collegamento con un elemento", 23: "Blocca un elemento", 24: "Sblocca un collegamento con un elemento", 25: "Sblocca un elemento", 26: "Blocca elemento", 27: "Sblocca elemento", 28: "Invia un webhook in coda" },
   },
   "de_DE": {
     ticket_status: { 1: "Neu", 2: "In Bearbeitung (zugewiesen)", 3: "In Bearbeitung (mit Zeitplan)", 4: "Wartend", 5: "Gelöst", 6: "Geschlossen", 10: "Genehmigung" },
@@ -118,6 +125,7 @@ export const LABELS: Readonly<Record<string, LabelTable>> = {
     urgency: { 1: "Sehr niedrig", 2: "Niedrig", 3: "Mittel", 4: "Hoch", 5: "Sehr hoch" },
     impact: { 1: "Sehr niedrig", 2: "Niedrig", 3: "Mittel", 4: "Hoch", 5: "Sehr hoch" },
     task_state: { 0: "Information", 1: "geplant", 2: "erledigt" },
+    history_action: { 0: "Aktualisieren", 1: "Komponente hinzufügen", 2: "Komponente ändern", 3: "Komponente löschen", 4: "Eine Software installieren", 5: "Eine Software deinstallieren", 6: "Ein Element trennen", 7: "Ein Element verbinden", 8: "Komponente sperren", 9: "Komponente entsperren", 13: "Element löschen", 14: "Element wiederherstellen", 15: "Verknüpfung zu einem Element hinzufügen", 16: "Verknüpfung zu einem Element löschen", 17: "Eintrag hinzufügen", 18: "Objekt aktualisieren", 19: "Objekt entfernen", 20: "Element erstellt", 21: "Aktualisieren eines Links mit einem Element", 22: "Verknüpfung zu einem Element sperren", 23: "Ein Element sperren", 24: "Eine Verknüpfung zu einem Element entsperren", 25: "Ein Element entsperren", 26: "Element sperren", 27: "Element entsperren", 28: "Webhook aus Warteschlange senden" },
   },
 };
 

@@ -37,6 +37,18 @@ export interface ToolsetDefinition {
   globs?: readonly string[];
 }
 
+/**
+ * The assets of a ticket (Items tab) and the reads that find and open them: a ticket about "my printer"
+ * needs both. Their descriptions name each other, so they travel together.
+ */
+const TICKET_ASSETS = [
+  "glpi_list_ticket_items", "glpi_add_ticket_item", "glpi_delete_ticket_item",
+  "glpi_search_assets", "glpi_get_asset", "glpi_get_asset_details", "glpi_list_asset_history", "glpi_list_asset_itil",
+  "glpi_v2_list_ticket_items", "glpi_v2_add_ticket_item", "glpi_v2_remove_ticket_item",
+  "glpi_v2_search_assets", "glpi_v2_get_asset", "glpi_v2_get_asset_details", "glpi_v2_list_asset_history",
+  "glpi_v2_list_asset_itil",
+] as const;
+
 const TICKETS = [
   "glpi_list_tickets", "glpi_list_my_tickets", "glpi_get_ticket", "glpi_create_ticket", "glpi_update_ticket",
   "glpi_add_followup", "glpi_list_followups", "glpi_add_solution", "glpi_list_timeline",
@@ -51,6 +63,7 @@ const TICKETS = [
   "glpi_v2_add_task", "glpi_v2_add_validation", "glpi_v2_update_validation",
   "glpi_v2_list_team_members", "glpi_v2_add_team_member", "glpi_v2_remove_team_member",
   "glpi_v2_list_itil_categories", "glpi_v2_get_itil_category", "glpi_v2_list_request_types",
+  ...TICKET_ASSETS,
 ] as const;
 
 const ITIL = [
@@ -67,6 +80,8 @@ const ITIL = [
   "glpi_v2_add_validation", "glpi_v2_update_validation", "glpi_v2_list_team_members",
   "glpi_v2_add_team_member", "glpi_v2_remove_team_member",
   "glpi_v2_list_itil_categories", "glpi_v2_get_itil_category",
+  "glpi_list_asset_itil", "glpi_list_asset_history",
+  "glpi_v2_list_asset_itil", "glpi_v2_list_asset_history",
 ] as const;
 
 const ASSETS = [
@@ -74,7 +89,10 @@ const ASSETS = [
   "glpi_update_asset", "glpi_list_reservation_items", "glpi_list_reservations",
   "glpi_get_reservation", "glpi_create_reservation", "glpi_update_reservation",
   "glpi_list_locations", "glpi_get_location",
+  "glpi_list_asset_history", "glpi_list_asset_itil",
+  "glpi_v2_list_assets", "glpi_v2_get_asset", "glpi_v2_list_asset_history", "glpi_v2_list_asset_itil",
   "glpi_v2_list_locations",
+  ...TICKET_ASSETS,
 ] as const;
 
 const KB = [

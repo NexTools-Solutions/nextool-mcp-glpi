@@ -5,6 +5,24 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-08
+
+### Added
+- Assets (issue #4): history of an asset and the changes, problems and tickets linked to it
+  (`glpi_list_asset_history`, `glpi_list_asset_itil` and their `glpi_v2_*` pair); search across the asset types by
+  text, serial, inventory number or user (`glpi_search_assets`, `glpi_v2_search_assets`); the inventoried sections
+  of one asset on API v2 (`glpi_v2_get_asset_details`); the items of a ticket, list, link and unlink
+  (`glpi_list_ticket_items`, `glpi_add_ticket_item`, `glpi_delete_ticket_item` and the `glpi_v2_*` trio). On API v2,
+  what GLPI does not offer comes from the free NexTool MCP Connect module.
+- `v1Compat` serves the asset tools, including `glpi_get_asset_details`.
+
+### Security
+- `glpi_get_asset_details` no longer returns the tickets, problems, changes and logs sections, which GLPI's v1
+  answered by entity alone (a "my tickets only" profile saw every ticket of the asset).
+
+### Fixed
+- NexTool MCP Connect routes are called on API 2.3 even when the credential pins `v2.0` to `v2.2`.
+
 ## [3.8.5] - 2026-12-04
 
 ### Fixed

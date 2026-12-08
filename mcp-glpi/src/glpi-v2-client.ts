@@ -225,8 +225,20 @@ const ABSOLUTE_URL = /^(?:[a-z][a-z0-9+.-]*:|[\\/]{2})/i;
  * origin as GLPI_V2_URL; anything else would let a caller send the OAuth
  * bearer token to another host (SSRF), so it is refused before any request.
  */
-export function resolveV2Url(config: GlpiV2Config, method: string, path: string, raw = false): string {
-  const { base, prefix } = getApiBase(config);
+/**
+ * Routes added in API 2.3 (asset details, the NexTool MCP Connect routes) are 404 on a connection pinned to
+ * v2.0, v2.1 or v2.2 (deprecated, still served by GLPI 11). For those the major alone is asked: GLPI answers with
+ * its latest 2.x, which is 2.3 on GLPI 11 and 12. Other pins (v2.3, v3...) are left as they are.
+ */
+export function atLeastV23(prefix: string): string {
+  const m = prefix.match(/^\/api\.php\/v2\.([0-2])(?:\.\d+)?$/);
+  return m ? "/api.php/v2" : prefix;
+}
+
+export function resolveV2Url(config: GlpiV2Config, method: string, path: string, raw = false, v23 = false): string {
+  const got = getApiBase(config);
+  const base = got.base;
+  const prefix = v23 ? atLeastV23(got.prefix) : got.prefix;
   let allowed: URL;
   try {
     allowed = new URL(base);
@@ -268,9 +280,9 @@ export async function glpiV2Request<T = unknown>(
   method: string,
   path: string,
   body?: unknown,
-  opts?: { raw?: boolean },
+  opts?: { raw?: boolean; v23?: boolean },
 ): Promise<T> {
-  const url = resolveV2Url(config, method, path, opts?.raw === true);
+  const url = resolveV2Url(config, method, path, opts?.raw === true, opts?.v23 === true);
 
   const hasBody = body !== undefined && body !== null;
   const headers: Record<string, string> = {
@@ -892,6 +904,81 @@ export async function healthCheck(cfg: GlpiV2Config): Promise<Record<string, unk
       note: "GET /status needs the OAuth 'status' scope; the API answered on /session instead.",
     };
   }
+}
+
+// ===========================================================================
+// Assets (/Assets/{itemtype}) and, through the NexTool MCP Connect module,
+// their history and linked ITIL items (nextool-mcp-glpi#4)
+// ===========================================================================
+
+export function listAssetsV2(
+  cfg: GlpiV2Config,
+  itemtype: string,
+  p?: { filter?: string; start?: number; limit?: number; sort?: string },
+) {
+  return glpiV2Request<unknown>(
+    cfg, "GET",
+    withQs(`/Assets/${id(itemtype)}`, { filter: p?.filter, start: p?.start, limit: p?.limit, sort: p?.sort }),
+  );
+}
+
+export function getAssetV2(cfg: GlpiV2Config, itemtype: string, assetId: number | string) {
+  return glpiV2Request<unknown>(cfg, "GET", `/Assets/${id(itemtype)}/${id(assetId)}`);
+}
+
+/**
+ * GLPI's API v2 has neither the history of an item nor the ITIL items linked to an asset. The NexTool MCP Connect
+ * module adds both under /Nextool/mcpconnect (same rights as GLPI: read the asset, the History right, see each
+ * ITIL item). A 404 there means either an asset the user cannot see or a GLPI without the module: the native
+ * asset route tells which.
+ */
+async function mcpConnectRoute(
+  cfg: GlpiV2Config,
+  itemtype: string,
+  assetId: number | string,
+  sub: "History" | "Itil",
+  qs: Record<string, string | number | undefined>,
+): Promise<unknown> {
+  try {
+    return await glpiV2Request<unknown>(
+      cfg, "GET", withQs(`/Nextool/mcpconnect/Asset/${id(itemtype)}/${id(assetId)}/${sub}`, qs), undefined, { v23: true },
+    );
+  } catch (e) {
+    if (!(e instanceof GlpiV2ApiError)) throw e;
+    if (e.status === 404) {
+      try {
+        await getAssetV2(cfg, itemtype, assetId);
+      } catch {
+        throw new GlpiV2ApiError(`${itemtype} ${assetId} not found or not visible to the connected user.`, 404, "GET", sub);
+      }
+      throw new GlpiV2ApiError(
+        "This GLPI does not offer the asset history and linked ITIL items to API v2: they need the NexTool MCP Connect " +
+          "module (free) active, in the version that adds them. The asset itself is readable with glpi_v2_get_asset.",
+        404, "GET", sub,
+      );
+    }
+    if (e.status === 403 && /ERROR_RIGHT_MISSING/.test(e.message) && !/Historical|cannot read/.test(e.message)) {
+      throw new GlpiV2ApiError(
+        "The connected user's profile lacks the NexTool MCP Connect right 'Connect your own AI assistant', which " +
+          "these asset reads require.",
+        403, "GET", sub,
+      );
+    }
+    throw e;
+  }
+}
+
+export function assetHistoryV2(cfg: GlpiV2Config, itemtype: string, assetId: number | string, p?: { start?: number; limit?: number }) {
+  return mcpConnectRoute(cfg, itemtype, assetId, "History", { start: p?.start, limit: p?.limit });
+}
+
+export function assetItilV2(
+  cfg: GlpiV2Config,
+  itemtype: string,
+  assetId: number | string,
+  p?: { kind?: string; start?: number; limit?: number },
+) {
+  return mcpConnectRoute(cfg, itemtype, assetId, "Itil", { kind: p?.kind, start: p?.start, limit: p?.limit });
 }
 
 // ===========================================================================

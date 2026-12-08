@@ -4,6 +4,60 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-08
+
+### Added
+- History and linked ITIL items of an asset (issue #4). `glpi_list_asset_history` returns GLPI's History tab of
+  one asset, newest first: date, user, field, action and the old and new values, cut to 500 characters, paged
+  with `start`/`limit` and `more`. The field and the action come in the GLPI session language, with GLPI's own
+  texts (as API v2 returns them). `glpi_list_asset_itil` returns the changes, problems and tickets linked to it,
+  filtered by `kind`, with title, status and dates. Each linked item is opened with the user's rights before it is
+  listed: GLPI's v1 lists linked tickets and problems by entity alone, past "my tickets only" profiles. A type
+  the profile cannot read is named in `not_allowed`, and a profile without the History right gets a sentence
+  saying so instead of an empty list.
+- API v2: `glpi_v2_list_assets` and `glpi_v2_get_asset` (`/Assets/{itemtype}`), plus
+  `glpi_v2_list_asset_history` and `glpi_v2_list_asset_itil`. GLPI's API v2 has neither route; these two read
+  them from the routes the free NexTool MCP Connect module adds under `/Nextool/mcpconnect`. On a GLPI without
+  the module the answer says so, apart from an asset the user cannot see.
+- `glpi_search_assets` / `glpi_v2_search_assets`: find assets across the asset types at once by a text matched
+  against name, serial, inventory number and alternate user name (a tag read from a label), by serial, by
+  inventory number and/or by `user_id` (the assets someone uses). One row shape on both APIs: `asset_type`, `id`,
+  `name`, `serial`, `inventory_number`, `user`, `location`, `status`; `total` counts every match and `not_allowed`
+  names the types the profile cannot read. Only the fields a type has are sent (API v2 ignores an unknown property
+  in a filter, and fails with 500 on one inside an OR group).
+- `glpi_v2_get_asset_details`: one asset with what GLPI inventoried on it, by section: `operating_system`,
+  `components` (by type), `volumes` and `remote_management` by default; `software`, `antivirus`,
+  `virtual_machines`, `peripherals`, `contracts` and `infocom` on request. Rows lose the keys every row repeats
+  and the empty values. Component types are read only for the asset types that can hold them (GLPI answers 500
+  otherwise); SIM cards are never read (they carry PIN and PUK codes, and GLPI 11's route for them fails). The
+  software names come from the NexTool MCP Connect module; without it, the installed versions with a note.
+- The items of a ticket (its Items tab): `glpi_list_ticket_items`, `glpi_add_ticket_item` and
+  `glpi_delete_ticket_item` (API v1, `Item_Ticket`), and `glpi_v2_list_ticket_items`, `glpi_v2_add_ticket_item`
+  and `glpi_v2_remove_ticket_item` (through the NexTool MCP Connect module: GLPI's API v2 reaches `Ticket_Item`
+  only by GraphQL). Items the user cannot see are counted in `hidden`, not listed; an item already on the ticket
+  is answered with `already_linked: true`; removing checks that the link belongs to the ticket.
+- `v1Compat` serves `glpi_list_assets`, `glpi_get_asset`, `glpi_list_asset_history`, `glpi_list_asset_itil`,
+  `glpi_search_assets`, the three ticket item tools and `glpi_get_asset_details` on API v2 (they answered "not
+  available" before). The details keep the v1 shape (the asset's fields, then the sections under `_` keys);
+  network ports, documents and notes have no v2 route and are named in a note.
+- Presets: the asset reads in `assets`, the history and ITIL links also in `itil`; the ticket item tools and the
+  asset reads they point to in `tickets` and `assets` (and so the reads and the linking in `core`).
+
+### Changed
+- `glpi_get_asset_details` points to the history and linked ITIL tools.
+- `docs/TOOLS.md` and `docs/v2/TOOLS.md` regenerated from `tools/list` (they stopped at 3.5.7 and at 55 v2 tools).
+- The `asset_context` prompt reads the linked ITIL items and the history of the asset.
+
+### Security
+- `glpi_get_asset_details` no longer takes the `tickets`, `problems`, `changes` and `logs` sections. GLPI's v1
+  answered the ITIL ones by the entity alone, so a profile limited to its own tickets saw every ticket of the
+  asset, and `logs` was the raw history without field names. The tools for them (`glpi_list_asset_itil`,
+  `glpi_list_asset_history`) check each item and the right.
+
+### Fixed
+- The NexTool MCP Connect routes are called on API 2.3 even when the credential URL pins `v2.0` to `v2.2`: those
+  versions do not serve them, and the history and ITIL links answered 404 there.
+
 ## [3.8.5] - 2026-12-04
 
 ### Fixed

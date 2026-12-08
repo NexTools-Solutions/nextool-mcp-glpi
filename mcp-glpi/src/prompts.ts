@@ -129,13 +129,14 @@ Then report:
 Steps:
 1. glpi_get_asset_details for the hardware (processors, memory, disks, operating system).
    Ask for the 'softwares' section only if the question is about software.
-2. glpi_count_items on Ticket, with criteria linking to this asset, to size the ticket history.
-3. glpi_search on Ticket for the recent ones, and read what they were about.
+2. glpi_list_asset_itil for the tickets, problems and changes linked to it, and read the recent ones.
+3. glpi_list_asset_history for what changed on it lately (components, software, user, location).
 
 Then report:
 - What the machine is: model, CPU, memory, disks, OS.
 - Who uses it and where it is.
 - What has gone wrong with it before, and whether anything is still open.
+- What changed on it recently, if that may explain the problem.
 - Anything that looks like a hardware limit about to be hit (disk nearly full, memory undersized).`,
     },
   ];

@@ -1,8 +1,7 @@
 # MCP GLPI — Tools Reference
 
-**Version:** 3.5.7 | **Tools:** 111 (60 read / 42 write / 9 destructive) | **Resources:** 4 | **Prompts:** 4
-**Last updated:** 2026-10-04 – generated from the running server (`tools/list`), not by hand; the
-`glpi_get_asset_details` row was updated by hand to the 3.5.7 text on 2026-11-11. Regenerate from `tools/list` at each release.
+**Version:** 3.9.0 | **Tools:** 117 (64 read / 43 write / 10 destructive) | **Resources:** 4 | **Prompts:** 4
+**Last updated:** 2026-12-08 – tables generated from the running server (`tools/list`), not by hand. Regenerate from `tools/list` at each release.
 
 Every tool is prefixed with `glpi_`. The **Kind** column is the MCP annotation the server
 publishes (`readOnlyHint` / `destructiveHint`) and also what the write policy enforces.
@@ -147,15 +146,15 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_search_user_by_email` | read | Find users by exact email address (returns the user items: id, login, real name, first name...). |
 | `glpi_list_search_options` | read | List available search fields for an itemtype. Critical for building search criteria with glpi_search. Returns field IDs, names, and types. |
 | `glpi_count_items` | read | Count matching items without transferring them — answers 'how many' in one cheap call. Use glpi_list_search_options to discover criteria field IDs. |
-| `glpi_get_ticket_stats` | read | Counts per built-in status, `other_status_count` for codes outside 1–6, and total. Check `counts_consistent`; if false, retry or explain the mismatch. For open tickets, filter status (field 12) equals `notold`; unfiltered counts include solved and closed. Optional criteria use the same shape as `glpi_search`. |
+| `glpi_get_ticket_stats` | read | Ticket counts per built-in status (New, Processing assigned/planned, Pending, Solved, Closed), other_status_count for codes outside 1–6, and the total, without listing the tickets. Report other statuses separately and check counts_consistent before reporting an exact breakdown. For open tickets only, filter status (field 12) equals 'notold'; unfiltered counts include solved and closed tickets. Optional criteria narrow the scope, e.g. one entity: [{field: 80, searchtype: 'equals', value: <entity id>}] (Ticket search option IDs: 80 = entity, 4 = requester, 5 = technician, 7 = category; same criteria shape as glpi_search). |
 
-### Assets and reservations (10)
+### Assets and reservations (16)
 
 | Tool | Kind | Description |
 |------|------|-------------|
 | `glpi_list_assets` | read | List assets of a given type (Computer, Monitor, Printer, NetworkEquipment, Peripheral, Phone, Software, Rack, Enclosure), with location_name, state_name and user_name beside the IDs. Use glpi_search for filtered queries. |
 | `glpi_get_asset` | read | Retrieve a single asset by type and ID. For hardware detail use glpi_get_asset_details. |
-| `glpi_get_asset_details` | read | Use this read-only tool to inspect one known GLPI hardware asset by type and ID. It returns the base asset record plus the devices and disks sections by default; when GLPI has inventoried them, these sections include the operating system, processors, memory and storage. Request the softwares or networkports section only when the user asks for installed software or network interfaces because those lists can be large. Use glpi_get_asset when only the base asset record is needed. This tool does not modify the asset. |
+| `glpi_get_asset_details` | read | Use this read-only tool to inspect one known GLPI hardware asset by type and ID. It returns the base asset record plus the devices and disks sections by default; when GLPI has inventoried them, these sections include the operating system, processors, memory and storage. Request the softwares or networkports section only when the user asks for installed software or network interfaces because those lists can be large. Use glpi_get_asset when only the base asset record is needed. For what changed on the asset (who, when, old and new value) use glpi_list_asset_history; for the changes, problems and tickets linked to it use glpi_list_asset_itil. This tool does not modify the asset. |
 | `glpi_create_asset` | write | Create an asset. Common fields: name, entities_id, serial, otherserial, locations_id, states_id, manufacturers_id, users_id, comment. |
 | `glpi_update_asset` | write | Update an existing asset by type and ID. |
 | `glpi_list_reservation_items` | read | List items flagged as reservable (the catalogue reservations point at). |
@@ -163,6 +162,12 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_get_reservation` | read | Retrieve a reservation by ID. |
 | `glpi_create_reservation` | write | Book a reservable item. begin/end use 'YYYY-MM-DD HH:MM:SS'. reservationitems_id comes from glpi_list_reservation_items (not the asset ID). |
 | `glpi_update_reservation` | write | Update an existing reservation by ID. |
+| `glpi_list_asset_history` | read | Read-only. What changed on one asset and when: GLPI's History tab, newest first. Each entry has the date, the user who made the change, the field, the action (field update, component added, software installed, item linked...) and the old and new values, cut to 500 characters. `more` says whether older entries exist; page with start. Needs the History right of the profile: without it the answer says so instead of an empty list. For the changes, problems and tickets linked to the asset use glpi_list_asset_itil. |
+| `glpi_list_asset_itil` | read | Read-only. Changes, problems and tickets linked to one asset (the Changes, Problems and Tickets tabs of the asset), newest first: type, ID, title, status and dates. Only the items the connected user may see; a type the profile cannot read at all is listed in not_allowed. Filter with kind. Use the IDs with the change, problem or ticket tools for details. For what changed on the asset itself use glpi_list_asset_history. |
+| `glpi_search_assets` | read | Read-only. Find assets across the asset types at once (with no criterion, the first assets of each type): by a text that matches the name, serial, inventory number or alternate user name (e.g. a tag read from a label, 'DESK-0342'), by serial, by inventory number, and/or by user_id for the assets in someone's use ('my computer', 'what does John have'). Each row has asset_type, id, name, serial, inventory_number, user, location and status. total counts every match; not_allowed lists the types the profile cannot read, so nothing was searched there. Narrow with asset_types. Open one with glpi_get_asset_details; see the assets of a ticket with glpi_list_ticket_items. |
+| `glpi_list_ticket_items` | read | Read-only. The assets and other items linked to one ticket (GLPI's Items tab): link_id, itemtype, items_id, name, serial and inventory number (otherserial). Items the connected user cannot see are not shown, only counted in hidden. link_id identifies the link for unlinking; link an item with glpi_add_ticket_item. |
+| `glpi_add_ticket_item` | write | Link an asset (or another item GLPI allows on tickets) to a ticket, as in the ticket's Items tab. Find the asset first with glpi_search_assets. An item already on the ticket is answered with already_linked: true, not linked twice. GLPI refuses it on a closed ticket or without the right to change the ticket's items. |
+| `glpi_delete_ticket_item` | destructive | Remove one item from a ticket by its link ID (link_id from glpi_list_ticket_items). Only the link goes: the asset itself is not touched. |
 
 ### Webhooks (8)
 

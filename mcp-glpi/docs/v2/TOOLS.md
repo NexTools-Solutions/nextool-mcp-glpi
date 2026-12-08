@@ -1,6 +1,6 @@
 # mcp-glpi-v2 — Tools Reference
 
-Complete reference for all 55 tools provided by mcp-glpi-v2. Tools are organized by category and listed with their registered name and description.
+Complete reference for all 64 API v2 tools (`glpi_v2_*`) of mcp-glpi 3.9.0, generated from the running server (`tools/list`). Tools are organized by category and listed with their registered name and description.
 
 All list tools support common parameters: `filter` (RSQL), `start` (offset), `limit` (max items), `sort` (e.g. `name:asc`).
 
@@ -28,8 +28,8 @@ API path: `/Assistance/Ticket`
 |------|-------------|
 | `glpi_v2_list_tickets` | List tickets via /Assistance/Ticket, most recently updated first by default. Filter by status (status: 'open' = not solved nor closed) and/or an RSQL filter; each ticket carries its team (requester, assigned, observer) with names. The v2 API cannot filter on the team, so this tool cannot narrow to the connected user's own tickets; the v1 family can, when it is enabled. Coded fields carry labels beside them (priority_name, urgency_name, impact_name, type_name) in the GLPI user's language. |
 | `glpi_v2_get_ticket` | Retrieve a single ticket by ID. Coded fields carry labels beside them (priority_name, urgency_name, impact_name, type_name) in the GLPI user's language. |
-| `glpi_v2_create_ticket` | Create a new ticket. Fields: name (required), content, type, priority, urgency, impact, etc. |
-| `glpi_v2_update_ticket` | Update an existing ticket by ID. |
+| `glpi_v2_create_ticket` | Create a new ticket; name is required. Fields use the v2 names: name, content, type (1=Incident, 2=Request), urgency, impact, priority, category (ITIL category ID), location (location ID), entity (entity ID), request_type. The v1 names itilcategories_id, locations_id, entities_id and requesttypes_id are accepted and converted. People: _users_id_requester, _users_id_assign, _users_id_observer, _groups_id_assign, _groups_id_observer (one ID or a list), added through the team after the write; any that GLPI refused are listed in actors_not_set. Without a requester, the connected user becomes the requester. |
+| `glpi_v2_update_ticket` | Update an existing ticket by ID. Fields use the v2 names: name, content, type (1=Incident, 2=Request), urgency, impact, priority, category (ITIL category ID), location (location ID), entity (entity ID), request_type. The v1 names itilcategories_id, locations_id, entities_id and requesttypes_id are accepted and converted. People: _users_id_requester, _users_id_assign, _users_id_observer, _groups_id_assign, _groups_id_observer (one ID or a list), added through the team after the write; any that GLPI refused are listed in actors_not_set. |
 | `glpi_v2_delete_ticket` | Delete a ticket by ID. Use force=true for permanent deletion. |
 
 ---
@@ -42,8 +42,8 @@ API path: `/Assistance/Change`
 |------|-------------|
 | `glpi_v2_list_changes` | List change requests via /Assistance/Change, most recently updated first by default. Supports RSQL filter, pagination and sorting. Coded fields carry labels beside them (priority_name, urgency_name, impact_name) in the GLPI user's language. |
 | `glpi_v2_get_change` | Retrieve a single change by ID. Coded fields carry labels beside them (priority_name, urgency_name, impact_name) in the GLPI user's language. |
-| `glpi_v2_create_change` | Create a new change request. |
-| `glpi_v2_update_change` | Update an existing change by ID. |
+| `glpi_v2_create_change` | Create a new change request; name is required. Fields use the v2 names: name, content, type (1=Incident, 2=Request), urgency, impact, priority, category (ITIL category ID), location (location ID), entity (entity ID), request_type. The v1 names itilcategories_id, locations_id, entities_id and requesttypes_id are accepted and converted. People: _users_id_requester, _users_id_assign, _users_id_observer, _groups_id_assign, _groups_id_observer (one ID or a list), added through the team after the write; any that GLPI refused are listed in actors_not_set. |
+| `glpi_v2_update_change` | Update an existing change by ID. Fields use the v2 names: name, content, type (1=Incident, 2=Request), urgency, impact, priority, category (ITIL category ID), location (location ID), entity (entity ID), request_type. The v1 names itilcategories_id, locations_id, entities_id and requesttypes_id are accepted and converted. People: _users_id_requester, _users_id_assign, _users_id_observer, _groups_id_assign, _groups_id_observer (one ID or a list), added through the team after the write; any that GLPI refused are listed in actors_not_set. |
 
 ---
 
@@ -55,8 +55,8 @@ API path: `/Assistance/Problem`
 |------|-------------|
 | `glpi_v2_list_problems` | List problems via /Assistance/Problem, most recently updated first by default. Supports RSQL filter, pagination and sorting. Coded fields carry labels beside them (priority_name, urgency_name, impact_name) in the GLPI user's language. |
 | `glpi_v2_get_problem` | Retrieve a single problem by ID. Coded fields carry labels beside them (priority_name, urgency_name, impact_name) in the GLPI user's language. |
-| `glpi_v2_create_problem` | Create a new problem. |
-| `glpi_v2_update_problem` | Update an existing problem by ID. |
+| `glpi_v2_create_problem` | Create a new problem; name is required. Fields use the v2 names: name, content, type (1=Incident, 2=Request), urgency, impact, priority, category (ITIL category ID), location (location ID), entity (entity ID), request_type. The v1 names itilcategories_id, locations_id, entities_id and requesttypes_id are accepted and converted. People: _users_id_requester, _users_id_assign, _users_id_observer, _groups_id_assign, _groups_id_observer (one ID or a list), added through the team after the write; any that GLPI refused are listed in actors_not_set. |
+| `glpi_v2_update_problem` | Update an existing problem by ID. Fields use the v2 names: name, content, type (1=Incident, 2=Request), urgency, impact, priority, category (ITIL category ID), location (location ID), entity (entity ID), request_type. The v1 names itilcategories_id, locations_id, entities_id and requesttypes_id are accepted and converted. People: _users_id_requester, _users_id_assign, _users_id_observer, _groups_id_assign, _groups_id_observer (one ID or a list), added through the team after the write; any that GLPI refused are listed in actors_not_set. |
 
 ---
 
@@ -69,9 +69,9 @@ All timeline tools accept `itemtype` (`Ticket`, `Change`, or `Problem`) and `ite
 | Tool | Description |
 |------|-------------|
 | `glpi_v2_list_timeline` | Timeline entries (followups, solutions, tasks, validations) of a Ticket, Change or Problem, in the order GLPI returns them. Paged with start/limit over the whole timeline (the API sends every entry; the page is cut here) and `total` gives the number of entries. Validation and solution statuses carry status_name, task states state_name. |
-| `glpi_v2_add_followup` | Add a followup to a Ticket, Change or Problem. |
-| `glpi_v2_add_solution` | Add a solution to a Ticket, Change or Problem. |
-| `glpi_v2_add_task` | Add a task to a Ticket, Change or Problem. |
+| `glpi_v2_add_followup` | Add a followup to a Ticket, Change or Problem. Fields: content, is_private, request_type (request type ID); the v1 name requesttypes_id is accepted and converted. |
+| `glpi_v2_add_solution` | Add a solution to a Ticket, Change or Problem. Fields: content, type (solution type ID); the v1 name solutiontypes_id is accepted and converted. GLPI refuses a second solution while one is pending approval. |
+| `glpi_v2_add_task` | Add a task to a Ticket, Change or Problem. Fields: content, state (0 information, 1 to do, 2 done), duration (seconds), user_tech (technician user ID), group_tech (group ID), category (task category ID), is_private, planned_begin / planned_end. The v1 names actiontime, users_id_tech, groups_id_tech, taskcategories_id, begin and end are accepted and converted. |
 | `glpi_v2_add_validation` | Request validation for a Ticket, Change or Problem. |
 | `glpi_v2_update_validation` | Approve or refuse a validation request. |
 
@@ -86,7 +86,7 @@ All team member tools accept `itemtype` (`Ticket`, `Change`, or `Problem`) and `
 | Tool | Description |
 |------|-------------|
 | `glpi_v2_list_team_members` | List all team members (requester, assigned, observer, etc.) of an ITIL item. |
-| `glpi_v2_add_team_member` | Add a user, group or supplier as a team member to an ITIL item. |
+| `glpi_v2_add_team_member` | Add a user, group or supplier as a team member (requester, assigned or observer) to an ITIL item. A member already on the item with that role is reported as already_member, not as an error. Creating a ticket without a requester already makes the connected user its requester. |
 | `glpi_v2_remove_team_member` | Remove a team member from an ITIL item. |
 
 ---
@@ -154,7 +154,26 @@ API path: `/Management/Document`
 | `glpi_v2_list_documents` | List documents via /Management/Document. Supports RSQL filter, pagination and sorting. |
 | `glpi_v2_get_document` | Retrieve document metadata by ID. |
 | `glpi_v2_create_document` | Create a new document record (metadata only — file upload requires multipart). |
-| `glpi_v2_download_document` | Download a document by ID. Returns the file content (may be base64 or raw text depending on type). |
+| `glpi_v2_download_document` | Download a document by ID. Returns filename, mime and size, and the content: as text for text files (encoding utf8), as base64 otherwise. A file too large for one answer comes without content (truncated: true). |
+
+---
+
+## Assets (9 tools)
+
+API path: `/Assets/{itemtype}`. History, linked ITIL items, software names and the items of a ticket come from the
+routes the free NexTool MCP Connect module adds under `/Nextool/mcpconnect` (GLPI's API v2 has none of them).
+
+| Tool | Description |
+|------|-------------|
+| `glpi_v2_list_assets` | Read-only. List assets of one type (Computer, Monitor, Printer, NetworkEquipment, Peripheral, Phone, Software, Rack, Enclosure) visible to the connected user. Supports RSQL filter (e.g. name=like=*srv*), pagination and sorting. |
+| `glpi_v2_get_asset` | Read-only. One asset by type and ID: name, serial, inventory number, status, location, user, group, model, manufacturer and dates. |
+| `glpi_v2_list_asset_history` | Read-only. What changed on one asset and when: GLPI's History tab, newest first, with date, user, field, action and the old and new values (cut to 500 characters), plus the total. GLPI's API v2 has no history of its own: this needs the NexTool MCP Connect module on the GLPI, and the History right of the profile (without it the answer says so). For the changes, problems and tickets linked to the asset use glpi_v2_list_asset_itil. |
+| `glpi_v2_list_asset_itil` | Read-only. Changes, problems and tickets linked to one asset, newest first: type, ID, title, status and dates, only the items the connected user may see; a type the profile cannot read at all is listed in not_allowed. Filter with kind. Needs the NexTool MCP Connect module on the GLPI (API v2 has no such route of its own). For what changed on the asset itself use glpi_v2_list_asset_history. |
+| `glpi_v2_search_assets` | Read-only. Find assets across the asset types at once (with no criterion, the first assets of each type): by a text that matches the name, serial, inventory number or alternate user name (e.g. a tag read from a label, 'DESK-0342'), by serial, by inventory number, and/or by user_id for the assets in someone's use ('my computer', 'what does John have'). Each row has asset_type, id, name, serial, inventory_number, user, location and status. total counts every match; not_allowed lists the types the profile cannot read, so nothing was searched there. Narrow with asset_types. Open one with glpi_v2_get_asset_details; see the assets of a ticket with glpi_v2_list_ticket_items. |
+| `glpi_v2_get_asset_details` | Read-only. One asset with what GLPI inventoried on it, by section: operating_system, components (processors, memory, drives... by type), volumes (disks), remote_management (AnyDesk, TeamViewer...) by default; ask for software, antivirus, virtual_machines, peripherals (monitors, printers... connected to it), contracts or infocom (purchase, warranty) when the user wants them. A section the asset type does not have is left out; one the profile cannot read is named in not_allowed. Software names need the NexTool MCP Connect module on the GLPI; without it the versions alone come, with a note. For the record only use glpi_v2_get_asset; for its history glpi_v2_list_asset_history; for its tickets glpi_v2_list_asset_itil. |
+| `glpi_v2_list_ticket_items` | Read-only. The assets and other items linked to one ticket (GLPI's Items tab): link_id, itemtype, items_id, name, serial and inventory number (otherserial). Items the connected user cannot see are only counted in hidden. GLPI's API v2 has no such route: this needs the NexTool MCP Connect module on the GLPI. link_id identifies the link for unlinking; link an item with glpi_v2_add_ticket_item. |
+| `glpi_v2_add_ticket_item` | Link an asset (or another item GLPI allows on tickets) to a ticket, as in the ticket's Items tab. Find the asset first with glpi_v2_search_assets. An item already on the ticket is answered with already_linked: true. GLPI refuses it on a closed ticket or without the right to change the ticket's items. Needs the NexTool MCP Connect module on the GLPI. |
+| `glpi_v2_remove_ticket_item` | Remove one item from a ticket by its link ID (link_id from glpi_v2_list_ticket_items). Only the link goes: the asset itself is not touched. Needs the NexTool MCP Connect module on the GLPI. |
 
 ---
 
