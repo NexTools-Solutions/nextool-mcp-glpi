@@ -97,7 +97,7 @@ API path: `/Administration/User`
 
 | Tool | Description |
 |------|-------------|
-| `glpi_v2_list_users` | List users via /Administration/User. Supports RSQL filter, pagination and sorting. |
+| `glpi_v2_list_users` | List users via /Administration/User. Supports RSQL filter, pagination and sorting. The login is `username` (not `name`); names are `firstname` and `realname`, e-mails `emails.email` (e.g. filter: realname=like=*silva*). |
 | `glpi_v2_get_user` | Retrieve a single user by ID. |
 | `glpi_v2_get_me` | Retrieve the currently authenticated user's profile (who "me" is: id, login, names). |
 | `glpi_v2_create_user` | Create a new user. |

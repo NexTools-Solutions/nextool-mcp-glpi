@@ -5,6 +5,13 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.9.1] - 2026-12-10
+
+### Fixed
+- API v2: a create, update or delete GLPI refuses (its 500 "Failed to ... item(s)") is reported with GLPI's own
+  reason first, says nothing was saved and is never repeated; a filter on a field the item does not have (which GLPI
+  ignores, returning the unfiltered list) is refused with the fields that can be filtered on.
+
 ## [3.9.0] - 2026-12-08
 
 ### Added

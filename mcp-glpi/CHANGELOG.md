@@ -4,6 +4,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.9.1] - 2026-12-10
+
+### Fixed
+- API v2: a create, update or delete GLPI refuses no longer reads as a server failure. GLPI's API v2 answers every
+  refused write with `500 "Failed to <action> item(s)"` and puts the reason in `additional_messages` (item already
+  solved, mandatory fields of the ticket template, a plugin rule); the reason came at the end of a raw JSON after
+  "500 Internal Server Error", and assistants reported "HTTP 500" (seen adding a solution through MCP Connect). The
+  error now starts with GLPI's reason, says nothing was saved (or changed), adds what to do for the common cases
+  (fill the template's mandatory fields first; the item is already solved) and asks not to repeat the request. It
+  covers every `glpi_v2_*` write and the v1 names served on API v2 (`v1Compat`).
+- API v2: a refused update or delete (PATCH/DELETE) was sent up to three times before failing; a refusal is now
+  final at once, like a refused create already was.
+- API v2: a filter on a field the item does not have was ignored by GLPI without an error, so the answer was the
+  UNFILTERED list presented as filtered: `name=like=*maria*` on users (the login is `username`) returned every user,
+  and `status==2` (an object; the field is `status.id`) every ticket. A listing whose filter names such a field is
+  now refused with the fields that can be filtered on, read from the items GLPI returned (no extra request). The
+  filter description and `glpi_v2_list_users` name the right fields.
+- API v2: a listing whose filter ends in GLPI's generic 500 (a list field such as `team`) now says to simplify the
+  filter.
+
 ## [3.9.0] - 2026-12-08
 
 ### Added

@@ -47,6 +47,9 @@ export function assetFilterV2(type: AssetType, q: AssetQuery): string {
 }
 
 /** Same search as the v1 glpi_search_assets, on /Assets/{itemtype} with RSQL. */
+/** Our own filter, built per type from properties checked on GLPI 11/12 (not the ignored-filter check). */
+const TRUSTED = { trustedFilter: true } as const;
+
 export async function searchAssetsV2(cfg: GlpiV2Config, q: AssetQuery): Promise<AssetSearchResult> {
   checkAssetQuery(q);
   const limit = Math.min(ASSET_SEARCH_MAX, Math.max(1, q.limit ?? 20));
@@ -54,7 +57,7 @@ export async function searchAssetsV2(cfg: GlpiV2Config, q: AssetQuery): Promise<
     const filter = assetFilterV2(type, q);
     const path = `/Assets/${seg(type)}`;
     try {
-      const raw = await glpiV2Request<unknown>(cfg, "GET", withQs(path, { filter, limit, sort: "name:asc" }));
+      const raw = await glpiV2Request<unknown>(cfg, "GET", withQs(path, { filter, limit, sort: "name:asc" }), undefined, TRUSTED);
       const rows = (Array.isArray(raw) ? (raw as Row[]) : []).map((r): AssetHit => ({
         asset_type: type,
         id: Number(r.id),
@@ -65,7 +68,7 @@ export async function searchAssetsV2(cfg: GlpiV2Config, q: AssetQuery): Promise<
         location: nameOf(r.location),
         status: nameOf(r.status),
       }));
-      const total = rows.length < limit ? rows.length : ((await countCollection(cfg, path, filter)) ?? rows.length);
+      const total = rows.length < limit ? rows.length : ((await countCollection(cfg, path, filter, TRUSTED)) ?? rows.length);
       return { type, denied: false, rows, total };
     } catch (e) {
       if (e instanceof GlpiV2ApiError && e.status === 403) return { type, denied: true, rows: [] as AssetHit[], total: 0 };

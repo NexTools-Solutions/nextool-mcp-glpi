@@ -81,6 +81,119 @@ export class GlpiV2ApiError extends GlpiHttpError {
   }
 }
 
+const CRUD_REFUSAL = /^Failed to (create|update|delete) item\(s\)$/;
+
+function plainMessage(s: string): string {
+  return s
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&#0*39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * GLPI's HL API answers EVERY refused create/update/delete with `500 "Failed to <action> item(s)"` and the
+ * reason in `additional_messages` (the messages GLPI would show in its own UI: item already solved, mandatory
+ * fields of the template, a plugin rule...). It is a business refusal, not a server failure: the text below puts
+ * the reason first so the assistant tells the user why, and says that nothing was saved. Null for any other answer.
+ */
+export function describeCrudRefusal(text: string): string | null {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== "object") return null;
+  const b = body as { title?: unknown; additional_messages?: unknown };
+  const m = typeof b.title === "string" ? CRUD_REFUSAL.exec(b.title) : null;
+  if (!m) return null;
+  const action = m[1];
+  const reasons = (Array.isArray(b.additional_messages) ? b.additional_messages : [])
+    .map((x) => (x && typeof x === "object" && typeof (x as { message?: unknown }).message === "string"
+      ? plainMessage((x as { message: string }).message) : ""))
+    .filter((s) => s.length > 0);
+  const unchanged = action === "create" ? "nothing was saved" : "the item was not changed";
+  if (reasons.length === 0) {
+    return `GLPI refused to ${action} the item and gave no reason (a GLPI rule, not a server failure; ${unchanged}). ` +
+      "Common causes: the item's status (already solved or closed), mandatory fields of the ticket template, a plugin rule " +
+      "or a right the user lacks. Tell the user and do not retry the same request.";
+  }
+  const hints: string[] = [];
+  const all = reasons.join(" ");
+  if (/mandatory|obrigat/i.test(all)) {
+    hints.push("Fill the mandatory fields of the parent ticket/change/problem first (its template defines them), then try again.");
+  }
+  if (/already solved|j[aá] est[aá] solucionad/i.test(all)) {
+    hints.push("The item already has a solution: read its timeline instead of adding another one.");
+  }
+  return `GLPI refused to ${action} the item: "${reasons.join(" | ")}" (a GLPI rule, not a server failure; ${unchanged}). ` +
+    (hints.length > 0 ? `${hints.join(" ")} ` : "") + "Tell the user this reason and do not retry the same request.";
+}
+
+function queryParam(path: string, name: string): string | undefined {
+  const q = path.indexOf("?");
+  if (q < 0) return undefined;
+  return new URLSearchParams(path.slice(q + 1)).get(name) ?? undefined;
+}
+
+/** Property names compared in an RSQL filter (quoted values removed first). */
+export function rsqlProperties(filter: string): string[] {
+  const bare = filter.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, "''");
+  const out = new Set<string>();
+  for (const m of bare.matchAll(/(?:^|[;,(])\s*([A-Za-z_][\w.]*)\s*(?:==|!=|=[a-z]+=)/g)) out.add(m[1]);
+  return [...out];
+}
+
+/**
+ * The API v2 IGNORES a filter on a property its schema does not have (no error: the answer is the unfiltered
+ * list), and comparing a whole object (`status==2`) is ignored too. Checked against the items returned: they carry
+ * every property of the schema (null included). Returns the explanation, or null when the filter is fine or there
+ * is nothing to compare with (no items: a filter that was ignored would have returned some).
+ */
+export function ignoredFilterProblem(filter: string, rows: unknown): string | null {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const items = rows.filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r));
+  if (items.length === 0) return null;
+  const roots = new Set<string>();
+  const objects = new Set<string>();
+  const leaves = new Set<string>();
+  const walk = (v: unknown, prefix: string, depth: number) => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x, prefix, depth);
+      return;
+    }
+    if (!v || typeof v !== "object") {
+      if (prefix) leaves.add(prefix);
+      return;
+    }
+    if (prefix) objects.add(prefix);
+    if (depth > 2) return;
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) walk(x, prefix ? `${prefix}.${k}` : k, depth + 1);
+  };
+  for (const it of items) {
+    for (const k of Object.keys(it)) roots.add(k);
+    walk(it, "", 0);
+  }
+  const bad: string[] = [];
+  for (const p of rsqlProperties(filter)) {
+    const root = p.split(".")[0];
+    if (!roots.has(root)) bad.push(`"${p}" is not a field of these items`);
+    else if (objects.has(p) && !leaves.has(p)) {
+      bad.push(`"${p}" is an object: compare one of its fields instead (e.g. "${p}.id")`);
+    }
+  }
+  if (bad.length === 0) return null;
+  const known = [...new Set([...leaves].filter((k) => k.split(".").length <= 2))].sort().slice(0, 60);
+  return `filter not applied: the API v2 ignores, without an error, a filter on a field it does not know, so the ` +
+    `answer would be the UNFILTERED list. ${bad.join("; ")}. Fields you can filter on: ${known.join(", ")}. ` +
+    "Fix the filter and call again.";
+}
+
 /** ITIL item types supported by the v2 API. */
 export type ITILItemtype = "Ticket" | "Change" | "Problem";
 
@@ -280,7 +393,7 @@ export async function glpiV2Request<T = unknown>(
   method: string,
   path: string,
   body?: unknown,
-  opts?: { raw?: boolean; v23?: boolean },
+  opts?: { raw?: boolean; v23?: boolean; trustedFilter?: boolean },
 ): Promise<T> {
   const url = resolveV2Url(config, method, path, opts?.raw === true, opts?.v23 === true);
 
@@ -324,13 +437,21 @@ export async function glpiV2Request<T = unknown>(
       }
 
       if (!res.ok) {
+        const refusal = describeCrudRefusal(text);
+        // A GET whose filter compares a field GLPI cannot filter on (a list such as `team`) ends in a generic 500.
+        const filterHint = !refusal && method === "GET" && res.status >= 500 && queryParam(path, "filter")
+          ? " The filter may compare a field GLPI cannot filter on (a list such as team): simplify the filter and try again."
+          : "";
         const err = new GlpiV2ApiError(
-          `GLPI v2 ${method} ${path}: ${res.status} ${res.statusText}${text ? ` – ${text}` : ""}`,
+          refusal
+            ? `GLPI v2 ${method} ${path}: ${res.status} – ${refusal}`
+            : `GLPI v2 ${method} ${path}: ${res.status} ${res.statusText}${text ? ` – ${text}` : ""}${filterHint}`,
           res.status, method, path,
         );
         // A POST that failed with 5xx may already have been written (the item exists, the
         // answer broke): repeating it can duplicate the item, and a refused body fails again.
-        if (attempt < MAX_RETRIES && isRetryable(res.status) && !(method === "POST" && res.status >= 500)) {
+        // A GLPI refusal (any method) is final: the same request is refused again.
+        if (attempt < MAX_RETRIES && !refusal && isRetryable(res.status) && !(method === "POST" && res.status >= 500)) {
           lastError = err;
           await sleep(backoffDelay(attempt));
           continue;
@@ -339,8 +460,9 @@ export async function glpiV2Request<T = unknown>(
       }
 
       if (!text) return undefined as T;
+      let parsed: unknown;
       try {
-        return JSON.parse(text) as T;
+        parsed = JSON.parse(text);
       } catch {
         // A 2xx that is not JSON (a file, an HTML page) is final: repeating the request gives the same bytes.
         throw new GlpiV2ApiError(
@@ -348,6 +470,12 @@ export async function glpiV2Request<T = unknown>(
           res.status, method, path,
         );
       }
+      const filter = method === "GET" && !opts?.trustedFilter ? queryParam(path, "filter") : undefined;
+      if (filter) {
+        const problem = ignoredFilterProblem(filter, parsed);
+        if (problem) throw new GlpiV2ApiError(`GLPI v2 ${method} ${path}: ${problem}`, 400, method, path);
+      }
+      return parsed as T;
     } catch (e) {
       // Typed GLPI answers (incl. a refused redirect) are final; only network errors retry.
       if (e instanceof GlpiHttpError) throw e;
@@ -991,7 +1119,9 @@ export function assetItilV2(
  * `Content-Range: <from>-<to>/<total>`. One row is requested and the total is
  * read from that header. Undefined when GLPI sent no usable header.
  */
-export async function countCollection(cfg: GlpiV2Config, path: string, filter?: string): Promise<number | undefined> {
+export async function countCollection(
+  cfg: GlpiV2Config, path: string, filter?: string, opts?: { trustedFilter?: boolean },
+): Promise<number | undefined> {
   let range: string | null = null;
   const inner: FetchImpl = cfg.fetchImpl ?? ((u, i) => globalThis.fetch(u, i));
   const capturing: FetchImpl = async (url, init) => {
@@ -999,7 +1129,7 @@ export async function countCollection(cfg: GlpiV2Config, path: string, filter?: 
     range = res.headers?.get?.("content-range") ?? null;
     return res;
   };
-  const rows = await glpiV2Request<unknown>({ ...cfg, fetchImpl: capturing }, "GET", withQs(path, { filter, limit: 1 }));
+  const rows = await glpiV2Request<unknown>({ ...cfg, fetchImpl: capturing }, "GET", withQs(path, { filter, limit: 1 }), undefined, opts);
   const m = /\/(\d+)\s*$/.exec(range ?? "");
   if (m) return Number(m[1]);
   // No header: an empty page is a certain zero, anything else is unknown.

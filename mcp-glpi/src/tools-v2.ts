@@ -110,7 +110,11 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
   // ---------------------------------------------------------------------------
 
   const listParamsSchema = z.object({
-    filter: z.string().optional().describe("RSQL filter (e.g. name=like=Client)"),
+    filter: z.string().optional().describe(
+      "RSQL filter on the fields as the API v2 names them (e.g. name=like=*Client*; nested fields with a dot: " +
+      "status.id==2, entity.id==0). A field the item does not have is refused with the list of valid fields " +
+      "(the API itself would ignore it and return everything).",
+    ),
     start: z.number().optional().describe("Offset (default 0)"),
     limit: z.number().optional().describe("Max items (default 100)"),
     sort: z.string().optional().describe("Sort (e.g. name:asc)"),
@@ -644,7 +648,10 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_list_users",
     {
       title: "List users",
-      description: "List users via /Administration/User. Supports RSQL filter, pagination and sorting.",
+      description:
+        "List users via /Administration/User. Supports RSQL filter, pagination and sorting. The login is " +
+        "`username` (not `name`); names are `firstname` and `realname`, e-mails `emails.email` " +
+        "(e.g. filter: realname=like=*silva*).",
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },

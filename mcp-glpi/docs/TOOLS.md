@@ -1,6 +1,6 @@
 # MCP GLPI — Tools Reference
 
-**Version:** 3.9.0 | **Tools:** 117 (64 read / 43 write / 10 destructive) | **Resources:** 4 | **Prompts:** 4
+**Version:** 3.9.1 | **Tools:** 117 (64 read / 43 write / 10 destructive) | **Resources:** 4 | **Prompts:** 4
 **Last updated:** 2026-12-08 – tables generated from the running server (`tools/list`), not by hand. Regenerate from `tools/list` at each release.
 
 Every tool is prefixed with `glpi_`. The **Kind** column is the MCP annotation the server
