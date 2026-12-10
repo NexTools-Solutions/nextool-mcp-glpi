@@ -34,6 +34,7 @@ import {
   type RequestInitLike,
 } from "@nextoolsolutions/mcp-glpi-core";
 import { credentialKey } from "./instance.js";
+import { retryBudget } from "./retry-budget.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -404,6 +405,7 @@ export async function glpiV2Request<T = unknown>(
   };
 
   let lastError: Error | undefined;
+  const budget = retryBudget();
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     // (Re)acquire token — handles expiry / 401 retry
@@ -451,7 +453,10 @@ export async function glpiV2Request<T = unknown>(
         // A POST that failed with 5xx may already have been written (the item exists, the
         // answer broke): repeating it can duplicate the item, and a refused body fails again.
         // A GLPI refusal (any method) is final: the same request is refused again.
-        if (attempt < MAX_RETRIES && !refusal && isRetryable(res.status) && !(method === "POST" && res.status >= 500)) {
+        if (
+          attempt < MAX_RETRIES && !refusal && isRetryable(res.status) && !(method === "POST" && res.status >= 500) &&
+          budget.canRetry(backoffDelay(attempt))
+        ) {
           lastError = err;
           await sleep(backoffDelay(attempt));
           continue;
@@ -480,7 +485,7 @@ export async function glpiV2Request<T = unknown>(
       // Typed GLPI answers (incl. a refused redirect) are final; only network errors retry.
       if (e instanceof GlpiHttpError) throw e;
       lastError = e instanceof Error ? e : new Error(String(e));
-      if (attempt < MAX_RETRIES) {
+      if (attempt < MAX_RETRIES && budget.canRetry(backoffDelay(attempt))) {
         await sleep(backoffDelay(attempt));
         continue;
       }
@@ -728,11 +733,26 @@ export function getUser(cfg: GlpiV2Config, userId: number | string) {
  * the right to read users gets 403 on its own record too: the identity is then the
  * one the session gives (id, login, names), always that of the token's owner.
  */
+/**
+ * Credentials whose profile gets 403 on /Administration/User/Me (no right to read users): getMe then needs the
+ * session and a second read, three requests on every call (95 calls of about 1.4 s on the hosted service). Kept an
+ * hour per credential; the session path is taken at once.
+ */
+const meForbidden = new Map<string, number>();
+const ME_FORBIDDEN_TTL_MS = 3_600_000;
+
 export async function getMe(cfg: GlpiV2Config): Promise<Record<string, unknown>> {
+  const key = v2CredentialKey(cfg);
+  const known = (meForbidden.get(key) ?? 0) > Date.now();
   try {
+    if (known) throw new GlpiV2ApiError("GLPI v2 GET /Administration/User/Me: 403 (remembered)", 403, "GET", "/Administration/User/Me");
     return await glpiV2Request<Record<string, unknown>>(cfg, "GET", "/Administration/User/Me");
   } catch (e) {
     if (!(e instanceof GlpiV2ApiError) || e.status !== 403) throw e;
+    if (!known) {
+      if (meForbidden.size > 1000) meForbidden.clear();
+      meForbidden.set(key, Date.now() + ME_FORBIDDEN_TTL_MS);
+    }
     const session = await getSession(cfg);
     const userId = Number(session?.user_id);
     if (!Number.isInteger(userId) || userId <= 0) throw e;

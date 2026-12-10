@@ -129,7 +129,7 @@ import {
   getMyProfiles,
   // Phase 3 — Locations (+2)
   listLocations,
-  listTimeline,
+  listTimelineParts,
   getLocation,
 } from "./glpi-client.js";
 import {
@@ -2038,7 +2038,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
       outputSchema: outData(),
     },
     wrap(async ({ itemtype, itemId, range, order }) => {
-      const entries = await listTimeline(config, itemtype, itemId, { range, order });
+      const { entries, omitted } = await listTimelineParts(config, itemtype, itemId, { range, order });
       const named = await addNames(config, entries, (e) =>
         e.type === "task" ? TASK_NAMES : e.type === "solution" ? SOLUTION_NAMES : e.type === "validation" ? VALIDATION_NAMES : FOLLOWUP_NAMES,
       );
@@ -2048,7 +2048,14 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
           ? { ...e, status_name: labels.validation_status[Number(e.status)] }
           : e,
       );
-      return jsonResult({ data: labelled });
+      if (omitted.length === 0) return jsonResult({ data: labelled });
+      return jsonResult({
+        data: labelled,
+        omitted,
+        note:
+          `GLPI did not show these parts to the connected user (no right on them): ${omitted.join(", ")}. ` +
+          "The timeline above may be incomplete; do not say the item has none of them.",
+      });
     }),
   );
 

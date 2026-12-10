@@ -1,6 +1,6 @@
 # mcp-glpi-v2 — Tools Reference
 
-Complete reference for all 64 API v2 tools (`glpi_v2_*`) of mcp-glpi 3.9.0, generated from the running server (`tools/list`). Tools are organized by category and listed with their registered name and description.
+Complete reference for all 64 API v2 tools (`glpi_v2_*`) of mcp-glpi 3.10.0, generated from the running server (`tools/list`). Tools are organized by category and listed with their registered name and description.
 
 All list tools support common parameters: `filter` (RSQL), `start` (offset), `limit` (max items), `sort` (e.g. `name:asc`).
 

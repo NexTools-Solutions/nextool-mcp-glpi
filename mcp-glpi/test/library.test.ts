@@ -139,8 +139,8 @@ describe("instanceFromConfig", () => {
     assert.throws(() => instanceFromConfig({ id: "x", v1, toolsets: ["tickets", "nope"] }), /unknown toolset\(s\): nope/);
   });
 
-  it("exposes the release version", () => {
-    assert.equal(SERVER_VERSION, "3.8.5");
+  it("exposes the release version (checked against package.json in version.test.ts)", () => {
+    assert.match(SERVER_VERSION, /^\d+\.\d+\.\d+$/);
   });
 });
 

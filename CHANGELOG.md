@@ -5,6 +5,17 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-10
+
+### Added
+- `glpi_list_timeline` lists in `omitted` the parts GLPI hid from the connected user, instead of dropping them
+  without a word; `GLPI_TOTAL_TIMEOUT` (default 60 s) caps one request with its retries.
+
+### Fixed
+- API v1: an expired session (GLPI's `400 ERROR_SESSION_TOKEN_MISSING` or 401) is renewed once and the request
+  repeated; credentials GLPI refuses at login are reported plainly and not retried for 5 minutes. API v2:
+  `glpi_v2_get_me` no longer spends three requests per call on a profile that cannot read users.
+
 ## [3.9.1] - 2026-12-10
 
 ### Fixed

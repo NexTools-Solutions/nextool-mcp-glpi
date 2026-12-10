@@ -31,6 +31,7 @@ import {
   type RequestInitLike,
 } from "@nextoolsolutions/mcp-glpi-core";
 import { credentialKey } from "./instance.js";
+import { retryBudget } from "./retry-budget.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -102,16 +103,57 @@ async function initSession(config: GlpiConfig): Promise<string> {
     config.fetchImpl,
   );
   const text = await res.text();
-  if (!res.ok) throw new GlpiApiError(`GLPI initSession failed: ${res.status}`, res.status, isV1 ? "POST" : "GET", "/initSession");
+  if (!res.ok) {
+    const method = isV1 ? "POST" : "GET";
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      const err = new GlpiApiError(
+        `GLPI initSession failed: ${res.status} – GLPI refused the API credentials of this connection` +
+          `${glpiReason(text) ? ` ("${glpiReason(text)}")` : ""}: the user token or the app token was revoked or ` +
+          "changed, or the user was disabled or lost API access. Update the credentials of this connection; with " +
+          `these, nothing is sent to GLPI again for the next ${Math.round(AUTH_FAILURE_TTL_MS / 60_000)} minutes.`,
+        res.status, method, "/initSession",
+      );
+      authFailures.set(sessionKey(config), { until: Date.now() + AUTH_FAILURE_TTL_MS, err });
+      throw err;
+    }
+    throw new GlpiApiError(`GLPI initSession failed: ${res.status}`, res.status, method, "/initSession");
+  }
   const data = JSON.parse(text) as { session_token?: string };
   if (!data.session_token) throw new GlpiApiError("GLPI initSession: session_token not returned", 0, "GET", "/initSession");
   return data.session_token;
 }
 
+/** Text of a GLPI v1 error body (`["ERROR_CODE", "message"]`), cut short. */
+function glpiReason(text: string): string {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (Array.isArray(parsed)) return String(parsed[1] ?? parsed[0] ?? "").slice(0, 200);
+  } catch {
+    // not JSON
+  }
+  return "";
+}
+
+/**
+ * Credentials GLPI refused at login, kept a few minutes (GLPI_AUTH_FAILURE_CACHE_MS, 5 min by default): an automation
+ * kept calling the hosted service with a revoked token 36 times a day for 12 days, each call one more refused login
+ * on the client's GLPI. The key holds the tokens, so new credentials are tried at once.
+ */
+const AUTH_FAILURE_TTL_MS = Math.max(0, parseInt(process.env.GLPI_AUTH_FAILURE_CACHE_MS ?? "300000", 10) || 0);
+const authFailures = new Map<string, { until: number; err: GlpiApiError }>();
+
 async function getSessionToken(config: GlpiConfig): Promise<string> {
   const key = sessionKey(config);
   const cached = sessionTokens.get(key);
   if (cached) return cached;
+  const failed = authFailures.get(key);
+  if (failed) {
+    if (failed.until > Date.now()) throw failed.err;
+    authFailures.delete(key);
+  }
+  if (authFailures.size > 1000) {
+    for (const [k, v] of authFailures) if (v.until <= Date.now()) authFailures.delete(k);
+  }
   const token = await initSession(config);
   sessionTokens.set(key, token);
   return token;
@@ -127,7 +169,7 @@ export async function glpiRequest<T = unknown>(
   path: string,
   body?: unknown,
 ): Promise<T> {
-  const sessionToken = await getSessionToken(config);
+  let sessionToken = await getSessionToken(config);
   const url = getApiBase(config) + (path.startsWith("/") ? path : `/${path}`);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -142,6 +184,8 @@ export async function glpiRequest<T = unknown>(
   };
 
   let lastError: Error | undefined;
+  const budget = retryBudget();
+  let renewed = false;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
@@ -149,11 +193,23 @@ export async function glpiRequest<T = unknown>(
 
       const text = await res.text();
 
-      // Session expired — clear cache and throw (caller can retry)
-      if (res.status === 401) {
+      // Session expired (GLPI drops idle sessions): log in again once and repeat the request. GLPI refused it
+      // before doing anything, so even a POST is safe to repeat. Before, the error went to the assistant with
+      // "Retry the operation", and the timeline read it as "no entries".
+      // GLPI answers 401 ERROR_SESSION_TOKEN_INVALID for a closed session, and 400 ERROR_SESSION_TOKEN_MISSING for
+      // one it no longer knows (expired, its file collected): we always send the token, so both mean "log in again".
+      if (res.status === 401 || (res.status === 400 && /ERROR_SESSION_TOKEN_(?:MISSING|INVALID)/.test(text))) {
         sessionTokens.delete(sessionKey(config));
+        if (!renewed) {
+          renewed = true;
+          sessionToken = await getSessionToken(config);
+          headers["Session-Token"] = sessionToken;
+          attempt--;
+          continue;
+        }
         throw new GlpiApiError(
-          "GLPI session expired or invalid (401). Retry the operation.",
+          "GLPI session expired or invalid (401), again right after a new login: the API client of this connection " +
+            "may be restricted (IP range of the GLPI API client) or the user lost access.",
           401, method, path,
         );
       }
@@ -178,7 +234,10 @@ export async function glpiRequest<T = unknown>(
         );
         // A POST that failed with 5xx may already have been written (the item exists, the
         // answer broke): repeating it can duplicate the item, and a refused body fails again.
-        if (attempt < MAX_RETRIES && isRetryable(res.status) && !(method === "POST" && res.status >= 500)) {
+        if (
+          attempt < MAX_RETRIES && isRetryable(res.status) && !(method === "POST" && res.status >= 500) &&
+          budget.canRetry(backoffDelay(attempt))
+        ) {
           lastError = err;
           await sleep(backoffDelay(attempt));
           continue;
@@ -192,7 +251,7 @@ export async function glpiRequest<T = unknown>(
       // Typed GLPI answers (incl. a refused redirect) are final; only network errors retry.
       if (e instanceof GlpiHttpError) throw e;
       lastError = e instanceof Error ? e : new Error(String(e));
-      if (attempt < MAX_RETRIES) {
+      if (attempt < MAX_RETRIES && budget.canRetry(backoffDelay(attempt))) {
         await sleep(backoffDelay(attempt));
         continue;
       }
@@ -420,7 +479,26 @@ export async function listTimeline(
   itemId: number | string,
   params?: { range?: string; order?: "asc" | "desc" },
 ): Promise<TimelineEntry[]> {
-  async function fetchPart(sub: string): Promise<Record<string, unknown>[]> {
+  return (await listTimelineParts(config, itemtype, itemId, params)).entries;
+}
+
+/** Parts of the timeline: the API path segment and the name the tool reports when it is left out. */
+const TIMELINE_PARTS = ["followup", "task", "solution", "validation"] as const;
+export type TimelinePart = (typeof TIMELINE_PARTS)[number];
+
+/**
+ * The merged timeline and the parts GLPI would not show (`omitted`: no right on that part, 403, or 404).
+ * Any other failure (expired session, timeout, GLPI error) is thrown: it used to become an empty part, and the
+ * assistant then said the ticket had no followups.
+ */
+export async function listTimelineParts(
+  config: GlpiConfig,
+  itemtype: ITILItemtype,
+  itemId: number | string,
+  params?: { range?: string; order?: "asc" | "desc" },
+): Promise<{ entries: TimelineEntry[]; omitted: TimelinePart[] }> {
+  const omitted: TimelinePart[] = [];
+  async function fetchPart(part: TimelinePart, sub: string): Promise<Record<string, unknown>[]> {
     try {
       const r = await glpiRequest<unknown>(
         config,
@@ -428,17 +506,27 @@ export async function listTimeline(
         withQs(`/${id(itemtype)}/${id(itemId)}/${sub}`, { range: TIMELINE_PART_RANGE }),
       );
       return Array.isArray(r) ? (r as Record<string, unknown>[]) : [];
-    } catch {
-      return [];
+    } catch (e) {
+      if (e instanceof GlpiHttpError && (e.status === 403 || e.status === 404)) {
+        omitted.push(part);
+        return [];
+      }
+      throw e;
     }
   }
 
   const [followups, tasks, solutions, validations] = await Promise.all([
-    fetchPart("ITILFollowup"),
-    fetchPart(TASK_ITEMTYPE[itemtype]),
-    fetchPart("ITILSolution"),
-    itemtype === "Ticket" ? fetchPart("TicketValidation") : Promise.resolve([]),
+    fetchPart("followup", "ITILFollowup"),
+    fetchPart("task", TASK_ITEMTYPE[itemtype]),
+    fetchPart("solution", "ITILSolution"),
+    itemtype === "Ticket" ? fetchPart("validation", "TicketValidation") : Promise.resolve([]),
   ]);
+
+  // Every part refused: GLPI answers the same for an item that does not exist. Reading the item itself tells the two
+  // apart (its 404 / 403 is the error the assistant must see).
+  if (omitted.length === (itemtype === "Ticket" ? 4 : 3)) {
+    await glpiRequest<unknown>(config, "GET", `/${id(itemtype)}/${id(itemId)}`);
+  }
 
   const entries: TimelineEntry[] = [
     ...followups.map((e) => ({ ...e, type: "followup" as const, date: dateOf(e) })),
@@ -456,7 +544,9 @@ export async function listTimeline(
   });
 
   const m = /^(\d+)\s*-\s*(\d+)$/.exec(params?.range ?? "");
-  return m ? entries.slice(Number(m[1]), Number(m[2]) + 1) : entries;
+  const page = m ? entries.slice(Number(m[1]), Number(m[2]) + 1) : entries;
+  omitted.sort((a, b) => TIMELINE_PARTS.indexOf(a) - TIMELINE_PARTS.indexOf(b));
+  return { entries: page, omitted };
 }
 
 function dateOf(entry: Record<string, unknown>): string | null {

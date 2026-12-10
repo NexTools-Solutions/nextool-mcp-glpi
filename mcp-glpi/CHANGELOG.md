@@ -4,6 +4,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-10
+
+### Added
+- `glpi_list_timeline`: when GLPI hides a part of the timeline from the connected user (no right on tasks,
+  solutions, validations or documents: 403/404 on that part), the answer lists it in `omitted` with a note saying the
+  timeline may be incomplete. Those parts used to vanish without a word and the assistant read "no tasks" where
+  there were tasks. A ticket that does not exist is still a 404, and any other failure of a part is an error (it was
+  also dropped).
+- `GLPI_TOTAL_TIMEOUT` (default 60 s): ceiling for one request with its retries. Retries that would cross it are
+  not tried, so a slow GLPI ends in an error in about a minute instead of hanging up to the client's limit (calls of
+  up to 98 s were seen).
+
+### Fixed
+- API v1: an expired GLPI session is renewed once and the request repeated. GLPI answers an expired or unknown
+  session with `400 ERROR_SESSION_TOKEN_MISSING` (not only 401 `ERROR_SESSION_TOKEN_INVALID`), which used to reach
+  the user as an error after some idle minutes.
+- API v1: GLPI refusing the connection's credentials at login (revoked user or app token, disabled user) now says so
+  plainly, with GLPI's reason, and the refusal is remembered for 5 minutes (`GLPI_AUTH_FAILURE_CACHE_MS`): a dead
+  credential no longer sends a login to GLPI on every call.
+- API v2: `glpi_v2_get_me` for a profile without the right to read users went through three requests on every
+  call; the refusal of `/User/Me` is now remembered per credential (1 hour) and the session path is used at once.
+- The version announced in `initialize` (`SERVER_VERSION`) was still 3.8.5 in 3.9.0 and 3.9.1; it follows the package
+  again, and a test now ties it to `package.json`, `server.json` and the lock.
+
 ## [3.9.1] - 2026-12-10
 
 ### Fixed
