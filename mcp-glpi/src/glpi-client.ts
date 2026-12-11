@@ -427,7 +427,7 @@ export async function searchItems(
 /** Add a followup (comment) to an ITIL item */
 export async function addFollowup(
   config: GlpiConfig,
-  input: { itemtype: string; items_id: number | string; content: string; is_private?: number; users_id?: number },
+  input: { itemtype: string; items_id: number | string; users_id?: number } & Record<string, unknown>,
 ) {
   return glpiRequest<unknown>(config, "POST", "/ITILFollowup", { input });
 }
@@ -562,11 +562,43 @@ function dateOf(entry: Record<string, unknown>): string | null {
 // ---------------------------------------------------------------------------
 
 /** Add a solution to an ITIL item */
+/**
+ * Solution fields GLPI 10/11/12 take on POST /ITILSolution besides the parent. `_solutiontemplates_id` makes GLPI
+ * fill content and type from the template (rendering its variables for the item); a field also sent wins.
+ */
+export interface SolutionFields {
+  content?: string;
+  solutiontypes_id?: number | string;
+  _solutiontemplates_id?: number | string;
+}
+
 export async function addSolution(
   config: GlpiConfig,
-  input: { itemtype: string; items_id: number | string; content: string },
+  input: { itemtype: string; items_id: number | string } & SolutionFields,
 ) {
   return glpiRequest<unknown>(config, "POST", "/ITILSolution", { input });
+}
+
+/** List solution types (SolutionType dropdown) */
+export async function listSolutionTypes(
+  config: GlpiConfig,
+  params?: { range?: string; expand_dropdowns?: boolean },
+) {
+  return glpiRequest<unknown[]>(
+    config, "GET",
+    withQs("/SolutionType", { range: params?.range, expand_dropdowns: params?.expand_dropdowns }),
+  );
+}
+
+/** List solution templates (SolutionTemplate dropdown) */
+export async function listSolutionTemplates(
+  config: GlpiConfig,
+  params?: { range?: string; expand_dropdowns?: boolean },
+) {
+  return glpiRequest<unknown[]>(
+    config, "GET",
+    withQs("/SolutionTemplate", { range: params?.range, expand_dropdowns: params?.expand_dropdowns }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -581,7 +613,7 @@ export async function listTicketValidations(config: GlpiConfig, ticketId: number
 /** Create a validation request */
 export async function createTicketValidation(
   config: GlpiConfig,
-  input: { tickets_id: number | string; users_id_validate: number | string; comment_submission?: string },
+  input: { tickets_id: number | string } & Record<string, unknown>,
 ) {
   return glpiRequest<unknown>(config, "POST", "/TicketValidation", { input });
 }
@@ -1056,9 +1088,19 @@ export async function listTicketTasks(config: GlpiConfig, ticketId: number | str
 /** Add a task to a ticket */
 export async function addTicketTask(
   config: GlpiConfig,
-  input: { tickets_id: number | string; content: string; is_private?: number; state?: number; actiontime?: number; users_id_tech?: number },
+  input: { tickets_id: number | string } & Record<string, unknown>,
 ) {
   return glpiRequest<unknown>(config, "POST", "/TicketTask", { input });
+}
+
+/** Add a task to a change */
+export async function addChangeTask(config: GlpiConfig, input: { changes_id: number | string } & Record<string, unknown>) {
+  return glpiRequest<unknown>(config, "POST", "/ChangeTask", { input });
+}
+
+/** Add a task to a problem */
+export async function addProblemTask(config: GlpiConfig, input: { problems_id: number | string } & Record<string, unknown>) {
+  return glpiRequest<unknown>(config, "POST", "/ProblemTask", { input });
 }
 
 /** List tasks for a change */
@@ -1182,7 +1224,7 @@ export async function createRuleAction(config: GlpiConfig, input: Record<string,
 /** Add a followup to a Change */
 export async function addChangeFollowup(
   config: GlpiConfig,
-  input: { items_id: number | string; content: string; is_private?: number },
+  input: { items_id: number | string } & Record<string, unknown>,
 ) {
   return glpiRequest<unknown>(config, "POST", "/ITILFollowup", {
     input: { ...input, itemtype: "Change" },
@@ -1192,7 +1234,7 @@ export async function addChangeFollowup(
 /** Add a followup to a Problem */
 export async function addProblemFollowup(
   config: GlpiConfig,
-  input: { items_id: number | string; content: string; is_private?: number },
+  input: { items_id: number | string } & Record<string, unknown>,
 ) {
   return glpiRequest<unknown>(config, "POST", "/ITILFollowup", {
     input: { ...input, itemtype: "Problem" },
@@ -1202,7 +1244,7 @@ export async function addProblemFollowup(
 /** Add a solution to a Change */
 export async function addChangeSolution(
   config: GlpiConfig,
-  input: { items_id: number | string; content: string },
+  input: { items_id: number | string } & SolutionFields,
 ) {
   return glpiRequest<unknown>(config, "POST", "/ITILSolution", {
     input: { ...input, itemtype: "Change" },
@@ -1212,7 +1254,7 @@ export async function addChangeSolution(
 /** Add a solution to a Problem */
 export async function addProblemSolution(
   config: GlpiConfig,
-  input: { items_id: number | string; content: string },
+  input: { items_id: number | string } & SolutionFields,
 ) {
   return glpiRequest<unknown>(config, "POST", "/ITILSolution", {
     input: { ...input, itemtype: "Problem" },

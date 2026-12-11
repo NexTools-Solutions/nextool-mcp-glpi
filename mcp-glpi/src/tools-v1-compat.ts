@@ -7,7 +7,7 @@ import {
   listChanges, getChange, listProblems, getProblem,
   listTimeline, addFollowup, addSolution, addTask, addValidation, getSession,
   listUsers, getUser, listGroups, getGroup, listEntities, getEntity,
-  listITILCategories, getITILCategory, listLocations, getLocation,
+  listITILCategories, getITILCategory, listLocations, getLocation, listSolutionTypes, listSolutionTemplates,
   listDocuments, getDocument, listKBArticles, getKBArticle, listKBCategories, getKBCategory,
   countCollection, listAssetsV2, getAssetV2, assetHistoryV2, assetItilV2,
 } from "./glpi-v2-client.js";
@@ -17,6 +17,10 @@ import {
   addTicketItemV2, assetDetailsV2, removeTicketItemV2, searchAssetsV2, ticketItemsV2, type V2DetailSection,
 } from "./assets-v2.js";
 import { itemIdSchema } from "./ids.js";
+import { solutionCatalogue, solutionFieldsSchema, solutionInputV2 } from "./solution-input.js";
+import {
+  followupFieldsSchemaV2Only, taskFieldsSchemaV2Only, taskInputV1, timelineInputV2, validationTargetV1,
+} from "./timeline-fields.js";
 import { addTeamMemberOnce, itilInput, setActors as setItilActors, type Actor } from "./itil-input.js";
 import { MY_TICKET_ROLES, TICKET_SORT_FIELDS, TICKET_STATUS_FILTERS, normalizeStatuses } from "./ticket-lists.js";
 
@@ -395,17 +399,18 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
     "glpi_add_followup",
     {
       title: "Add followup to ticket",
-      description: "Add a comment/followup to a ticket.",
+      description:
+        "Add a followup (comment) to a ticket. Besides the text: request source (requesttypes_id) and a followup " +
+        "template (itilfollowuptemplates_id).",
       inputSchema: z.object({
         ticketId: idSchema(),
-        content: z.string().describe("Followup text content"),
-        is_private: z.number().optional().describe("1 for private, 0 for public (default: 0)"),
+        ...followupFieldsSchemaV2Only,
         users_id: z.number().int().positive().optional().describe("Author user ID (default: session user)"),
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ ticketId, content, is_private }) =>
-      jsonResult({ data: await addFollowup(config, "Ticket", ticketId, { content, is_private: Boolean(is_private) }) }),
+    wrap(async ({ ticketId, users_id: _author, ...p }) =>
+      jsonResult({ data: await addFollowup(config, "Ticket", ticketId, await timelineInputV2(config, "followup", p)) }),
     ),
   );
 
@@ -426,11 +431,16 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
     "glpi_add_solution",
     {
       title: "Add solution to ticket",
-      description: "Add a solution to a ticket (status changes to Solved).",
-      inputSchema: z.object({ ticketId: idSchema(), content: z.string().describe("Solution text content") }),
+      description:
+        "Add a solution to a ticket (status changes to Solved). Optional solution type (solutiontypes_id) and " +
+        "solution template (solutiontemplates_id, which fills text and type); content is required unless a " +
+        "template is given.",
+      inputSchema: z.object({ ticketId: idSchema(), ...solutionFieldsSchema }),
       outputSchema: outData(),
     },
-    wrap(async ({ ticketId, content }) => jsonResult({ data: await addSolution(config, "Ticket", ticketId, { content }) })),
+    wrap(async ({ ticketId, ...fields }) =>
+      jsonResult({ data: await addSolution(config, "Ticket", ticketId, await solutionInputV2(config, fields)) }),
+    ),
   );
 
   server.registerTool(
@@ -451,24 +461,18 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
     {
       title: "Add task to ticket",
       description:
-        "Add a task to a ticket. Fields: tickets_id, content (required). Optional: is_private (0/1), " +
-        "state (0=Info, 1=To do, 2=Done), actiontime (seconds).",
+        "Add a task to a ticket. Besides the text: state, duration (actiontime), technician and technician group, " +
+        "category, planning (begin + end, or begin + actiontime) and a task template (tasktemplates_id).",
       inputSchema: z.object({
         tickets_id: idSchema().describe("Ticket ID"),
-        content: z.string().describe("Task content"),
-        is_private: z.number().optional().describe("1=private, 0=public"),
-        state: z.number().optional().describe("0=Info, 1=To do, 2=Done"),
-        actiontime: z.number().optional().describe("Duration in seconds"),
-        users_id_tech: z.number().int().positive().optional().describe("Assigned technician user ID"),
+        ...taskFieldsSchemaV2Only,
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ tickets_id, content, is_private, state, actiontime }) => {
-      const input: Record<string, unknown> = { content };
-      if (is_private !== undefined) input.is_private = Boolean(is_private);
-      if (state !== undefined) input.state = state;
-      if (actiontime !== undefined) input.duration = actiontime;
-      return jsonResult({ data: await addTask(config, "Ticket", tickets_id, input) });
+    wrap(async ({ tickets_id, ...p }) => {
+      const { _tasktemplates_id, ...v1 } = taskInputV1(p);
+      const input = { ...v1, ...(_tasktemplates_id !== undefined ? { tasktemplates_id: _tasktemplates_id } : {}) };
+      return jsonResult({ data: await addTask(config, "Ticket", tickets_id, await timelineInputV2(config, "task", input)) });
     }),
   );
 
@@ -611,23 +615,25 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
     "glpi_create_ticket_validation",
     {
       title: "Create ticket validation",
-      description: "Ask a user to approve a ticket.",
+      description: "Ask a user (users_id_validate) or a group (groups_id_validate: any member can answer) to approve a ticket.",
       inputSchema: z.object({
         ticketId: idSchema(),
-        users_id_validate: idSchema().describe("ID of the user who must approve"),
+        users_id_validate: itemIdSchema("ID of the user who must approve. Send this or groups_id_validate").optional(),
+        groups_id_validate: itemIdSchema("ID of the group that must approve. Send this or users_id_validate").optional(),
         comment_submission: z.string().optional().describe("Comment sent with the request"),
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ ticketId, users_id_validate, comment_submission }) =>
-      jsonResult({
+    wrap(async ({ ticketId, users_id_validate, groups_id_validate, comment_submission }) => {
+      const target = validationTargetV1(users_id_validate, groups_id_validate);
+      return jsonResult({
         data: await addValidation(config, "Ticket", ticketId, {
-          requested_approver_type: "User",
-          requested_approver_id: Number(users_id_validate),
+          requested_approver_type: target.itemtype_target,
+          requested_approver_id: Number(target.items_id_target),
           ...(comment_submission !== undefined ? { submission_comment: comment_submission } : {}),
         }),
-      }),
-    ),
+      });
+    }),
   );
 
   // ===========================================================================
@@ -707,6 +713,8 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
     ["glpi_list_entities", "List entities", "List the GLPI entities the connected user may see.", listEntities],
     ["glpi_list_itil_categories", "List ITIL categories", "List the ticket categories (ITIL categories).", listITILCategories],
     ["glpi_list_locations", "List locations", "List GLPI locations.", listLocations],
+    ["glpi_list_solution_types", "List solution types", "List solution types, to pass as solutiontypes_id when adding a solution.", (c, p) => solutionCatalogue("types", () => listSolutionTypes(c, p))],
+    ["glpi_list_solution_templates", "List solution templates", "List solution templates (predefined solution text and type), to pass as solutiontemplates_id when adding a solution.", (c, p) => solutionCatalogue("templates", () => listSolutionTemplates(c, p))],
     ["glpi_list_documents", "List documents", "List GLPI documents (name, file name, type).", listDocuments],
     ["glpi_list_knowbase_items", "List knowledge base articles", "List knowledge base articles (id, title, summary). Open one with glpi_get_knowbase_item.", listKBArticles],
     ["glpi_list_knowbase_categories", "List knowledge base categories", "List the knowledge base categories.", listKBCategories],

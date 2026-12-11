@@ -11,6 +11,8 @@ import { TICKET_STATUS_FILTERS, normalizeStatuses, statusCodes } from "./ticket-
 import { statusKind, v2Labels, withV2Labels, type LabelKind } from "./labels.js";
 import { registerV1CompatTools } from "./tools-v1-compat.js";
 import { addTeamMemberOnce, itilInput, setActors, teamMemberInput, timelineInput } from "./itil-input.js";
+import { solutionCatalogue, solutionInputV2 } from "./solution-input.js";
+import { timelineInputV2 } from "./timeline-fields.js";
 import {
   // Entity
   listEntities, getEntity, createEntity, updateEntity, deleteEntity,
@@ -31,7 +33,7 @@ import {
   // Knowledgebase
   listKBArticles, getKBArticle, createKBArticle, updateKBArticle, listKBCategories, getKBCategory,
   // Dropdowns
-  listITILCategories, getITILCategory, listLocations, listRequestTypes,
+  listITILCategories, getITILCategory, listLocations, listRequestTypes, listSolutionTypes, listSolutionTemplates,
   // Documents
   listDocuments, getDocument, createDocument, downloadDocument,
   // Rules
@@ -484,8 +486,11 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     {
       title: "Add followup",
       description:
-        "Add a followup to a Ticket, Change or Problem. Fields: content, is_private, request_type (request type ID); " +
-        "the v1 name requesttypes_id is accepted and converted.",
+        "Add a followup to a Ticket, Change or Problem. Fields: content, is_private, request_type (request type ID) " +
+        "and followup_template (followup template ID: its text, privacy and request source are used for what is not " +
+        "sent; a template with variables needs content). The v1 names requesttypes_id and itilfollowuptemplates_id " +
+        "are accepted and converted. API v2 cannot set Pending or answer a solution from a followup: those are " +
+        "refused, not dropped.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
@@ -494,7 +499,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async ({ itemtype, itemId, input }) =>
-      jsonResult(await addFollowup(config, itemtype, itemId, timelineInput("followup", input as Record<string, unknown>))),
+      jsonResult(await addFollowup(config, itemtype, itemId, await timelineInputV2(config, "followup", input as Record<string, unknown>))),
     ),
   );
 
@@ -503,17 +508,22 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     {
       title: "Add solution",
       description:
-        "Add a solution to a Ticket, Change or Problem. Fields: content, type (solution type ID); the v1 name " +
-        "solutiontypes_id is accepted and converted. GLPI refuses a second solution while one is pending approval.",
+        "Add a solution to a Ticket, Change or Problem. Fields: content (solution text), type (solution type ID, " +
+        "glpi_v2_list_solution_types) and solution_template (solution template ID, glpi_v2_list_solution_templates: " +
+        "its text and type are used for what is not sent; a template with variables needs content). The v1 names " +
+        "solutiontypes_id and solutiontemplates_id are accepted and converted. GLPI refuses a second solution while " +
+        "one is pending approval.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
-        input: z.record(z.unknown()).describe('Solution data (e.g. { "content": "Resolved by..." })'),
+        input: z
+          .record(z.unknown())
+          .describe('Solution data (e.g. { "content": "Resolved by...", "type": 2 } or { "solution_template": 3 })'),
       }),
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async ({ itemtype, itemId, input }) =>
-      jsonResult(await addSolution(config, itemtype, itemId, timelineInput("solution", input as Record<string, unknown>))),
+      jsonResult(await addSolution(config, itemtype, itemId, await solutionInputV2(config, input as Record<string, unknown>))),
     ),
   );
 
@@ -524,8 +534,10 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       description:
         "Add a task to a Ticket, Change or Problem. Fields: content, state (0 information, 1 to do, 2 done), duration " +
         "(seconds), user_tech (technician user ID), group_tech (group ID), category (task category ID), is_private, " +
-        "planned_begin / planned_end. The v1 names actiontime, users_id_tech, groups_id_tech, taskcategories_id, begin " +
-        "and end are accepted and converted.",
+        "planned_begin / planned_end and task_template (task template ID: its text, category, duration, state, " +
+        "technician and group are used for what is not sent; a template with variables needs content). The v1 names " +
+        "actiontime, users_id_tech, groups_id_tech, taskcategories_id, begin, end and tasktemplates_id are accepted " +
+        "and converted. API v2 cannot set Pending from a task: that is refused, not dropped.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
@@ -534,7 +546,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async ({ itemtype, itemId, input }) =>
-      jsonResult(await addTask(config, itemtype, itemId, timelineInput("task", input as Record<string, unknown>))),
+      jsonResult(await addTask(config, itemtype, itemId, await timelineInputV2(config, "task", input as Record<string, unknown>))),
     ),
   );
 
@@ -824,7 +836,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
   );
 
   // ===========================================================================
-  // DROPDOWNS (4 tools)
+  // DROPDOWNS (6 tools)
   // ===========================================================================
 
   server.registerTool(
@@ -869,6 +881,32 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async (p) => jsonResult(await listRequestTypes(config, p))),
+  );
+
+  server.registerTool(
+    "glpi_v2_list_solution_types",
+    {
+      title: "List solution types",
+      description:
+        "List solution types, to pass as type when adding a solution. Supports RSQL filter, pagination and sorting. " +
+        "Needs API 2.2 or later.",
+      inputSchema: listParamsSchema,
+      outputSchema: z.object({}).passthrough(),
+    },
+    wrap(async (p) => jsonResult(await solutionCatalogue("types", () => listSolutionTypes(config, p)))),
+  );
+
+  server.registerTool(
+    "glpi_v2_list_solution_templates",
+    {
+      title: "List solution templates",
+      description:
+        "List solution templates (predefined solution text and type), to pass as solution_template when adding a " +
+        "solution. Supports RSQL filter, pagination and sorting. Needs API 2.2 or later.",
+      inputSchema: listParamsSchema,
+      outputSchema: z.object({}).passthrough(),
+    },
+    wrap(async (p) => jsonResult(await solutionCatalogue("templates", () => listSolutionTemplates(config, p)))),
   );
 
   // ===========================================================================

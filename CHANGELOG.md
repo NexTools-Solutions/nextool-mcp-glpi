@@ -5,6 +5,22 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-11
+
+### Added
+- Solution type and solution template on every "add solution" tool, on API v1 and v2 (on v2 the template is read and
+  its text and type are used, since API v2 has no template field). New `glpi_list_solution_types`,
+  `glpi_list_solution_templates` and their `glpi_v2_*` pair to find the IDs; a profile without READ on those
+  catalogues gets a 403 that says which right is missing and what still works.
+- Followups: request source, followup template, Pending with its reason and approving or refusing a solution.
+  Tasks: technician group, category, planning, task template and Pending; tasks on changes and problems
+  (`glpi_add_change_task`, `glpi_add_problem_task`). Validations: a group as approver (GLPI 11+). On API v2 the
+  followup and task templates are applied by the server, and Pending or a solution answer (no v2 field) are refused
+  instead of dropped.
+
+### Fixed
+- `glpi_create_ticket_validation` failed on GLPI 12, which needs `itemtype_target` + `items_id_target`.
+
 ## [3.10.0] - 2026-12-10
 
 ### Added

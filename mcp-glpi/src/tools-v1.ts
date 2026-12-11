@@ -30,6 +30,10 @@ import {
 } from "./ticket-lists.js";
 import { namedSearchRows } from "./search-columns.js";
 import { itemIdSchema } from "./ids.js";
+import { solutionCatalogue, solutionFieldsSchema, solutionInputV1 } from "./solution-input.js";
+import {
+  followupFieldsSchema, followupInputV1, taskFieldsSchema, taskInputV1, TASK_TOOL_DESCRIPTION, validationTargetV1,
+} from "./timeline-fields.js";
 import {
   // Existing (Phase 0) — 48 tools
   listTickets,
@@ -40,6 +44,8 @@ import {
   addFollowup,
   listFollowups,
   addSolution,
+  listSolutionTypes,
+  listSolutionTemplates,
   listTicketValidations,
   createTicketValidation,
   updateTicketValidation,
@@ -103,6 +109,8 @@ import {
   // Phase 2 — Tasks (+4)
   listTicketTasks,
   addTicketTask,
+  addChangeTask,
+  addProblemTask,
   listChangeTasks,
   listProblemTasks,
   // Phase 2 — Categories & Groups (+4)
@@ -570,17 +578,21 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_add_followup",
     {
       title: "Add followup to ticket",
-      description: "Add a comment/followup to a ticket.",
+      description:
+        "Add a followup (comment) to a ticket. Besides the text: request source (requesttypes_id), a followup " +
+        "template (itilfollowuptemplates_id), putting the ticket on Pending (pending, pendingreasons_id) and the " +
+        "answer to a solution waiting for approval (solution_response: approve or refuse).",
       inputSchema: z.object({
         ticketId: idSchema(),
-        content: z.string().describe("Followup text content"),
-        is_private: z.number().optional().describe("1 for private, 0 for public (default: 0)"),
+        ...followupFieldsSchema,
         users_id: z.number().int().positive().optional().describe("Author user ID (default: session user)"),
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ ticketId, content, is_private, users_id }) =>
-      jsonResult({ data: await addFollowup(config, { itemtype: "Ticket", items_id: ticketId, content, is_private, users_id }) }),
+    wrap(async ({ ticketId, users_id, ...p }) =>
+      jsonResult({
+        data: await addFollowup(config, { itemtype: "Ticket", items_id: ticketId, users_id, ...followupInputV1(p) }),
+      }),
     ),
   );
 
@@ -605,16 +617,48 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_add_solution",
     {
       title: "Add solution to ticket",
-      description: "Add a solution to a ticket (status changes to Solved).",
-      inputSchema: z.object({
-        ticketId: idSchema(),
-        content: z.string().describe("Solution text content"),
-      }),
+      description:
+        "Add a solution to a ticket (status changes to Solved). Optional solution type (solutiontypes_id) and " +
+        "solution template (solutiontemplates_id, which fills text and type); content is required unless a " +
+        "template is given.",
+      inputSchema: z.object({ ticketId: idSchema(), ...solutionFieldsSchema }),
       outputSchema: outData(),
     },
-    wrap(async ({ ticketId, content }) =>
-      jsonResult({ data: await addSolution(config, { itemtype: "Ticket", items_id: ticketId, content }) }),
+    wrap(async ({ ticketId, ...fields }) =>
+      jsonResult({ data: await addSolution(config, { itemtype: "Ticket", items_id: ticketId, ...solutionInputV1(fields) }) }),
     ),
+  );
+
+  server.registerTool(
+    "glpi_list_solution_types",
+    {
+      title: "List solution types",
+      description:
+        "List solution types (the 'Solution type' of a ticket, change or problem solution), to pass as " +
+        "solutiontypes_id when adding a solution.",
+      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ range, expand_dropdowns }) => {
+      const result = await solutionCatalogue("types", () => listSolutionTypes(config, { range, expand_dropdowns }));
+      return jsonResult({ data: Array.isArray(result) ? result : [] });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_list_solution_templates",
+    {
+      title: "List solution templates",
+      description:
+        "List solution templates (predefined solution texts with their solution type), to pass as " +
+        "solutiontemplates_id when adding a solution.",
+      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ range, expand_dropdowns }) => {
+      const result = await solutionCatalogue("templates", () => listSolutionTemplates(config, { range, expand_dropdowns }));
+      return jsonResult({ data: Array.isArray(result) ? result : [] });
+    }),
   );
 
   // ===========================================================================
@@ -641,16 +685,23 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_create_ticket_validation",
     {
       title: "Create ticket validation",
-      description: "Create an approval request assigning a validator (users_id_validate).",
+      description:
+        "Create an approval request on a ticket for a user (users_id_validate) or, on GLPI 11 or later, a group " +
+        "(groups_id_validate: any member can answer).",
       inputSchema: z.object({
         ticketId: idSchema(),
-        users_id_validate: idSchema().describe("Approver user ID"),
+        users_id_validate: itemIdSchema("Approver user ID. Send this or groups_id_validate").optional(),
+        groups_id_validate: itemIdSchema("Approver group ID (GLPI 11 or later). Send this or users_id_validate").optional(),
         comment_submission: z.string().optional().describe("Comment for the approval request"),
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ ticketId, users_id_validate, comment_submission }) =>
-      jsonResult({ data: await createTicketValidation(config, { tickets_id: ticketId, users_id_validate, comment_submission }) }),
+    wrap(async ({ ticketId, users_id_validate, groups_id_validate, comment_submission }) =>
+      jsonResult({
+        data: await createTicketValidation(config, {
+          tickets_id: ticketId, ...validationTargetV1(users_id_validate, groups_id_validate), comment_submission,
+        }),
+      }),
     ),
   );
 
@@ -1403,22 +1454,45 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_add_ticket_task",
     {
       title: "Add task to ticket",
-      description:
-        "Add a task to a ticket. Fields: tickets_id, content (required). " +
-        "Optional: is_private (0/1), state (0=Info, 1=To do, 2=Done), " +
-        "actiontime (seconds), users_id_tech (assigned technician).",
+      description: TASK_TOOL_DESCRIPTION("ticket"),
       inputSchema: z.object({
         tickets_id: idSchema().describe("Ticket ID"),
-        content: z.string().describe("Task content"),
-        is_private: z.number().optional().describe("1=private, 0=public"),
-        state: z.number().optional().describe("0=Info, 1=To do, 2=Done"),
-        actiontime: z.number().optional().describe("Duration in seconds"),
-        users_id_tech: z.number().int().positive().optional().describe("Assigned technician user ID"),
+        ...taskFieldsSchema,
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ tickets_id, content, is_private, state, actiontime, users_id_tech }) =>
-      jsonResult({ data: await addTicketTask(config, { tickets_id, content, is_private, state, actiontime, users_id_tech }) }),
+    wrap(async ({ tickets_id, ...p }) => jsonResult({ data: await addTicketTask(config, { tickets_id, ...taskInputV1(p) }) })),
+  );
+
+  server.registerTool(
+    "glpi_add_change_task",
+    {
+      title: "Add task to change",
+      description: TASK_TOOL_DESCRIPTION("change"),
+      inputSchema: z.object({
+        changeId: idSchema().describe("Change ID"),
+        ...taskFieldsSchema,
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ changeId, ...p }) =>
+      jsonResult({ data: await addChangeTask(config, { changes_id: changeId, ...taskInputV1(p) }) }),
+    ),
+  );
+
+  server.registerTool(
+    "glpi_add_problem_task",
+    {
+      title: "Add task to problem",
+      description: TASK_TOOL_DESCRIPTION("problem"),
+      inputSchema: z.object({
+        problemId: idSchema().describe("Problem ID"),
+        ...taskFieldsSchema,
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ problemId, ...p }) =>
+      jsonResult({ data: await addProblemTask(config, { problems_id: problemId, ...taskInputV1(p) }) }),
     ),
   );
 
@@ -1514,16 +1588,18 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_add_change_followup",
     {
       title: "Add followup to change",
-      description: "Add a comment/followup to a change.",
+      description:
+        "Add a followup (comment) to a change. Besides the text: request source (requesttypes_id), a followup template " +
+        "(itilfollowuptemplates_id), putting the change on Pending (pending, pendingreasons_id) and the answer to a " +
+        "solution waiting for approval (solution_response).",
       inputSchema: z.object({
         changeId: idSchema().describe("Change ID"),
-        content: z.string().describe("Followup text content"),
-        is_private: z.number().optional().describe("1=private, 0=public"),
+        ...followupFieldsSchema,
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ changeId, content, is_private }) =>
-      jsonResult({ data: await addChangeFollowup(config, { items_id: changeId, content, is_private }) }),
+    wrap(async ({ changeId, ...p }) =>
+      jsonResult({ data: await addChangeFollowup(config, { items_id: changeId, ...followupInputV1(p) }) }),
     ),
   );
 
@@ -1531,16 +1607,18 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_add_problem_followup",
     {
       title: "Add followup to problem",
-      description: "Add a comment/followup to a problem.",
+      description:
+        "Add a followup (comment) to a problem. Besides the text: request source (requesttypes_id), a followup template " +
+        "(itilfollowuptemplates_id), putting the problem on Pending (pending, pendingreasons_id) and the answer to a " +
+        "solution waiting for approval (solution_response).",
       inputSchema: z.object({
         problemId: idSchema().describe("Problem ID"),
-        content: z.string().describe("Followup text content"),
-        is_private: z.number().optional().describe("1=private, 0=public"),
+        ...followupFieldsSchema,
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ problemId, content, is_private }) =>
-      jsonResult({ data: await addProblemFollowup(config, { items_id: problemId, content, is_private }) }),
+    wrap(async ({ problemId, ...p }) =>
+      jsonResult({ data: await addProblemFollowup(config, { items_id: problemId, ...followupInputV1(p) }) }),
     ),
   );
 
@@ -1552,15 +1630,17 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_add_change_solution",
     {
       title: "Add solution to change",
-      description: "Add a solution to a change (status changes to Solved).",
+      description:
+        "Add a solution to a change (status changes to Solved). Optional solution type (solutiontypes_id) and " +
+        "solution template (solutiontemplates_id); content is required unless a template is given.",
       inputSchema: z.object({
         changeId: idSchema().describe("Change ID"),
-        content: z.string().describe("Solution text content"),
+        ...solutionFieldsSchema,
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ changeId, content }) =>
-      jsonResult({ data: await addChangeSolution(config, { items_id: changeId, content }) }),
+    wrap(async ({ changeId, ...fields }) =>
+      jsonResult({ data: await addChangeSolution(config, { items_id: changeId, ...solutionInputV1(fields) }) }),
     ),
   );
 
@@ -1568,15 +1648,17 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_add_problem_solution",
     {
       title: "Add solution to problem",
-      description: "Add a solution to a problem (status changes to Solved).",
+      description:
+        "Add a solution to a problem (status changes to Solved). Optional solution type (solutiontypes_id) and " +
+        "solution template (solutiontemplates_id); content is required unless a template is given.",
       inputSchema: z.object({
         problemId: idSchema().describe("Problem ID"),
-        content: z.string().describe("Solution text content"),
+        ...solutionFieldsSchema,
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ problemId, content }) =>
-      jsonResult({ data: await addProblemSolution(config, { items_id: problemId, content }) }),
+    wrap(async ({ problemId, ...fields }) =>
+      jsonResult({ data: await addProblemSolution(config, { items_id: problemId, ...solutionInputV1(fields) }) }),
     ),
   );
 

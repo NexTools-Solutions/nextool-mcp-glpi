@@ -900,6 +900,43 @@ export function listRequestTypes(
   );
 }
 
+/** Solution types: /Dropdowns/SolutionType (API 2.2 and later). */
+export function listSolutionTypes(
+  cfg: GlpiV2Config,
+  p?: { filter?: string; start?: number; limit?: number; sort?: string },
+) {
+  return glpiV2Request<unknown>(
+    cfg, "GET",
+    withQs("/Dropdowns/SolutionType", {
+      filter: p?.filter, start: p?.start, limit: p?.limit, sort: p?.sort,
+    }),
+  );
+}
+
+/** Solution templates: /Dropdowns/SolutionTemplate (API 2.2). */
+export function listSolutionTemplates(
+  cfg: GlpiV2Config,
+  p?: { filter?: string; start?: number; limit?: number; sort?: string },
+) {
+  return glpiV2Request<unknown>(
+    cfg, "GET",
+    withQs("/Dropdowns/SolutionTemplate", {
+      filter: p?.filter, start: p?.start, limit: p?.limit, sort: p?.sort,
+    }),
+  );
+}
+
+export function getSolutionTemplate(cfg: GlpiV2Config, templateId: number | string) {
+  return glpiV2Request<Record<string, unknown>>(cfg, "GET", `/Dropdowns/SolutionTemplate/${id(templateId)}`);
+}
+
+/** A followup or task template (API 2.2+), read so the MCP can apply it: API v2 does not. */
+export function getTimelineTemplate(
+  cfg: GlpiV2Config, kind: "FollowupTemplate" | "TaskTemplate", templateId: number | string,
+) {
+  return glpiV2Request<Record<string, unknown>>(cfg, "GET", `/Dropdowns/${kind}/${id(templateId)}`);
+}
+
 // ===========================================================================
 // Documents — /Management/Document
 // ===========================================================================

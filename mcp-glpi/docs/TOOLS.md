@@ -1,7 +1,7 @@
 # MCP GLPI — Tools Reference
 
-**Version:** 3.10.0 | **Tools:** 117 (64 read / 43 write / 10 destructive) | **Resources:** 4 | **Prompts:** 4
-**Last updated:** 2026-12-08 – tables generated from the running server (`tools/list`), not by hand. Regenerate from `tools/list` at each release.
+**Version:** 3.11.0 | **Tools:** 121 (66 read / 45 write / 10 destructive) | **Resources:** 4 | **Prompts:** 4
+**Last updated:** 2026-12-11 – tables generated from the running server (`tools/list`), not by hand. Regenerate from `tools/list` at each release.
 
 Every tool is prefixed with `glpi_`. The **Kind** column is the MCP annotation the server
 publishes (`readOnlyHint` / `destructiveHint`) and also what the write policy enforces.
@@ -87,23 +87,27 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_add_ticket_group` | write | Add a group to a ticket as requester, observer, or assigned. type: 1=Requester, 2=Assigned, 3=Observer. |
 | `glpi_delete_ticket_group` | destructive | Remove a group-ticket link by Group_Ticket ID (get the ID from glpi_list_ticket_groups). |
 
-### Followups, solutions, tasks (13)
+### Followups, solutions, tasks (17)
 
 | Tool | Kind | Description |
 |------|------|-------------|
 | `glpi_list_change_followups` | read | List followups (comments) of a change, with the author's name (user_name). |
 | `glpi_list_problem_followups` | read | List followups (comments) of a problem, with the author's name (user_name). |
-| `glpi_add_followup` | write | Add a comment/followup to a ticket. |
+| `glpi_add_followup` | write | Add a followup (comment) to a ticket. Besides the text: request source (requesttypes_id), a followup template (itilfollowuptemplates_id), putting the ticket on Pending (pending, pendingreasons_id) and the answer to a solution waiting for approval (solution_response: approve or refuse). |
 | `glpi_list_followups` | read | List followups (comments) of a ticket, oldest first, with the author's name (user_name). |
-| `glpi_add_solution` | write | Add a solution to a ticket (status changes to Solved). |
+| `glpi_add_solution` | write | Add a solution to a ticket (status changes to Solved). Optional solution type (solutiontypes_id) and solution template (solutiontemplates_id, which fills text and type); content is required unless a template is given. |
 | `glpi_list_ticket_tasks` | read | List tasks (to-do items) for a ticket, with author, technician and group names (user_name, tech_name, tech_group_name). |
-| `glpi_add_ticket_task` | write | Add a task to a ticket. Fields: tickets_id, content (required). Optional: is_private (0/1), state (0=Info, 1=To do, 2=Done), actiontime (seconds), users_id_tech (assigned technician). |
+| `glpi_add_ticket_task` | write | Add a task to a ticket. Besides the text: state, duration (actiontime), technician and technician group, category, planning (begin + end, or begin + actiontime), a task template (tasktemplates_id) and putting the ticket on Pending (pending, pendingreasons_id). |
 | `glpi_list_change_tasks` | read | List tasks for a change, with author, technician and group names. |
 | `glpi_list_problem_tasks` | read | List tasks for a problem, with author, technician and group names. |
-| `glpi_add_change_followup` | write | Add a comment/followup to a change. |
-| `glpi_add_problem_followup` | write | Add a comment/followup to a problem. |
-| `glpi_add_change_solution` | write | Add a solution to a change (status changes to Solved). |
-| `glpi_add_problem_solution` | write | Add a solution to a problem (status changes to Solved). |
+| `glpi_add_change_followup` | write | Add a followup (comment) to a change. Besides the text: request source (requesttypes_id), a followup template (itilfollowuptemplates_id), putting the change on Pending (pending, pendingreasons_id) and the answer to a solution waiting for approval (solution_response). |
+| `glpi_add_problem_followup` | write | Add a followup (comment) to a problem. Besides the text: request source (requesttypes_id), a followup template (itilfollowuptemplates_id), putting the problem on Pending (pending, pendingreasons_id) and the answer to a solution waiting for approval (solution_response). |
+| `glpi_add_change_solution` | write | Add a solution to a change (status changes to Solved). Optional solution type (solutiontypes_id) and solution template (solutiontemplates_id); content is required unless a template is given. |
+| `glpi_add_problem_solution` | write | Add a solution to a problem (status changes to Solved). Optional solution type (solutiontypes_id) and solution template (solutiontemplates_id); content is required unless a template is given. |
+| `glpi_list_solution_types` | read | List solution types (the 'Solution type' of a ticket, change or problem solution), to pass as solutiontypes_id when adding a solution. |
+| `glpi_list_solution_templates` | read | List solution templates (predefined solution texts with their solution type), to pass as solutiontemplates_id when adding a solution. |
+| `glpi_add_change_task` | write | Add a task to a change. Besides the text: state, duration (actiontime), technician and technician group, category, planning (begin + end, or begin + actiontime), a task template (tasktemplates_id) and putting the change on Pending (pending, pendingreasons_id). |
+| `glpi_add_problem_task` | write | Add a task to a problem. Besides the text: state, duration (actiontime), technician and technician group, category, planning (begin + end, or begin + actiontime), a task template (tasktemplates_id) and putting the problem on Pending (pending, pendingreasons_id). |
 
 ### Timeline (1)
 
@@ -116,7 +120,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | Tool | Kind | Description |
 |------|------|-------------|
 | `glpi_list_ticket_validations` | read | List approval/validation requests for a ticket, with requester and approver names (user_name, validator_name) and status_name in the GLPI user's language (status: 1 = not subject to approval, 2 = waiting, 3 = granted, 4 = refused). |
-| `glpi_create_ticket_validation` | write | Create an approval request assigning a validator (users_id_validate). |
+| `glpi_create_ticket_validation` | write | Create an approval request on a ticket for a user (users_id_validate) or, on GLPI 11 or later, a group (groups_id_validate: any member can answer). |
 | `glpi_update_ticket_validation` | write | Approve/refuse a validation (status: accepted/refused) or change the approver. |
 | `glpi_delete_ticket_validation` | destructive | Remove a validation request by ID. |
 

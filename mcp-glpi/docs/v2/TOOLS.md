@@ -1,6 +1,6 @@
 # mcp-glpi-v2 — Tools Reference
 
-Complete reference for all 64 API v2 tools (`glpi_v2_*`) of mcp-glpi 3.10.0, generated from the running server (`tools/list`). Tools are organized by category and listed with their registered name and description.
+Complete reference for all 66 API v2 tools (`glpi_v2_*`) of mcp-glpi 3.11.0, generated from the running server (`tools/list`). Tools are organized by category and listed with their registered name and description.
 
 All list tools support common parameters: `filter` (RSQL), `start` (offset), `limit` (max items), `sort` (e.g. `name:asc`).
 
@@ -69,9 +69,9 @@ All timeline tools accept `itemtype` (`Ticket`, `Change`, or `Problem`) and `ite
 | Tool | Description |
 |------|-------------|
 | `glpi_v2_list_timeline` | Timeline entries (followups, solutions, tasks, validations) of a Ticket, Change or Problem, in the order GLPI returns them. Paged with start/limit over the whole timeline (the API sends every entry; the page is cut here) and `total` gives the number of entries. Validation and solution statuses carry status_name, task states state_name. |
-| `glpi_v2_add_followup` | Add a followup to a Ticket, Change or Problem. Fields: content, is_private, request_type (request type ID); the v1 name requesttypes_id is accepted and converted. |
-| `glpi_v2_add_solution` | Add a solution to a Ticket, Change or Problem. Fields: content, type (solution type ID); the v1 name solutiontypes_id is accepted and converted. GLPI refuses a second solution while one is pending approval. |
-| `glpi_v2_add_task` | Add a task to a Ticket, Change or Problem. Fields: content, state (0 information, 1 to do, 2 done), duration (seconds), user_tech (technician user ID), group_tech (group ID), category (task category ID), is_private, planned_begin / planned_end. The v1 names actiontime, users_id_tech, groups_id_tech, taskcategories_id, begin and end are accepted and converted. |
+| `glpi_v2_add_followup` | Add a followup to a Ticket, Change or Problem. Fields: content, is_private, request_type (request type ID) and followup_template (followup template ID: its text, privacy and request source are used for what is not sent; a template with variables needs content). The v1 names requesttypes_id and itilfollowuptemplates_id are accepted and converted. API v2 cannot set Pending or answer a solution from a followup: those are refused, not dropped. |
+| `glpi_v2_add_solution` | Add a solution to a Ticket, Change or Problem. Fields: content (solution text), type (solution type ID, glpi_v2_list_solution_types) and solution_template (solution template ID, glpi_v2_list_solution_templates: its text and type are used for what is not sent; a template with variables needs content). The v1 names solutiontypes_id and solutiontemplates_id are accepted and converted. GLPI refuses a second solution while one is pending approval. |
+| `glpi_v2_add_task` | Add a task to a Ticket, Change or Problem. Fields: content, state (0 information, 1 to do, 2 done), duration (seconds), user_tech (technician user ID), group_tech (group ID), category (task category ID), is_private, planned_begin / planned_end and task_template (task template ID: its text, category, duration, state, technician and group are used for what is not sent; a template with variables needs content). The v1 names actiontime, users_id_tech, groups_id_tech, taskcategories_id, begin, end and tasktemplates_id are accepted and converted. API v2 cannot set Pending from a task: that is refused, not dropped. |
 | `glpi_v2_add_validation` | Request validation for a Ticket, Change or Problem. |
 | `glpi_v2_update_validation` | Approve or refuse a validation request. |
 
@@ -132,7 +132,7 @@ API paths: `/Knowledgebase/Article`, `/Knowledgebase/Category`
 
 ---
 
-## Dropdowns (4 tools)
+## Dropdowns (6 tools)
 
 API path: `/Dropdowns/{type}`
 
@@ -142,6 +142,8 @@ API path: `/Dropdowns/{type}`
 | `glpi_v2_get_itil_category` | Retrieve a single ITIL category by ID. |
 | `glpi_v2_list_locations` | List locations dropdown. Supports RSQL filter, pagination and sorting. |
 | `glpi_v2_list_request_types` | List request types dropdown. Supports RSQL filter, pagination and sorting. |
+| `glpi_v2_list_solution_types` | List solution types, to pass as type when adding a solution. Supports RSQL filter, pagination and sorting. Needs API 2.2 or later. |
+| `glpi_v2_list_solution_templates` | List solution templates (predefined solution text and type), to pass as solution_template when adding a solution. Supports RSQL filter, pagination and sorting. Needs API 2.2 or later. |
 
 ---
 

@@ -4,6 +4,44 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-11
+
+### Added
+- Solution type and solution template on every "add solution" tool. `glpi_add_solution`, `glpi_add_change_solution`
+  and `glpi_add_problem_solution` take `solutiontypes_id` and `solutiontemplates_id` (GLPI 10, 11 and 12 apply the
+  template: text and type come from it, variables filled for the item; a text or type also sent wins); `content`
+  is now optional when a template is given, and a solution with neither is refused before reaching GLPI.
+  `glpi_v2_add_solution` takes `solution_template` (also under the v1 name): API v2 has no template field and
+  dropped it without an error, so the template is read and its text and type are used for what was not sent. A
+  template with variables (`{{ ... }}`) needs `content` on v2, because only GLPI renders them; that case is refused
+  with nothing saved. A v2-only connection (`v1Compat`) gets the same `glpi_add_solution` fields.
+- `glpi_list_solution_types`, `glpi_list_solution_templates`, `glpi_v2_list_solution_types` and
+  `glpi_v2_list_solution_templates` (also served by `v1Compat`), in the `core`, `tickets` and `itil` presets, so the
+  assistant finds the IDs instead of guessing them. GLPI lets only profiles with READ on "Dropdowns" (types) or
+  "Solution templates" (templates) read them through the API, and the default Technician profile has neither: the
+  403 is answered with that explanation and with what still works (a type ID; the template on API v1).
+- Followups (`glpi_add_followup`, `glpi_add_change_followup`, `glpi_add_problem_followup`): request source
+  (`requesttypes_id`), followup template (`itilfollowuptemplates_id`, rendered by GLPI), putting the item on Pending
+  with this entry (`pending`, `pendingreasons_id`, as the form's switch) and the answer to a solution waiting for
+  approval (`solution_response`: `approve` closes, `refuse` reopens and needs the reason). `content` is optional with
+  a template or an approval.
+- Tasks (`glpi_add_ticket_task`): technician group (`groups_id_tech`), category (`taskcategories_id`), planning
+  (`begin` + `end`, or `begin` + `actiontime`, in the technician's planning), task template (`tasktemplates_id`) and
+  Pending. New `glpi_add_change_task` and `glpi_add_problem_task` with the same fields (changes and problems had
+  only the task listings), in the `itil` preset, which now also has `glpi_search`, `glpi_list_search_options` and
+  `glpi_list_itil_followup_templates` to find those IDs.
+- `glpi_create_ticket_validation`: a group as approver (`groups_id_validate`, GLPI 11 or later).
+- API v2: `glpi_v2_add_followup` and `glpi_v2_add_task` apply a followup or task template (`followup_template`,
+  `task_template` or the v1 names; API 2.2+), as `glpi_v2_add_solution` does. Pending and the solution answer have
+  no field on API v2, which dropped them without an error: they are now refused with nothing saved, saying what to
+  do instead. The v2-only connection (`v1Compat`) gets the new followup, task and validation fields.
+
+### Fixed
+- `glpi_create_ticket_validation` failed on GLPI 12 (`ERROR_GLPI_ADD`): GLPI 12 no longer accepts
+  `users_id_validate` on creation and needs `itemtype_target` + `items_id_target` (GLPI 11 only warned). Both shapes
+  are now sent; GLPI 10 ignores the new one.
+- `glpi_add_ticket_task` on a v2-only connection (`v1Compat`) dropped the technician (`users_id_tech`).
+
 ## [3.10.0] - 2026-12-10
 
 ### Added
