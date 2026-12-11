@@ -181,6 +181,21 @@ const TIMELINE_V1: Record<TimelineKind, Record<string, string>> = {
 /** The parent is in the path; a parent written in the body is left out. */
 const PARENT_KEYS = ["itemtype", "items_id", "tickets_id", "changes_id", "problems_id"];
 
+/**
+ * Timeline entries oldest first. GLPI's API v2 returns the timeline grouped by kind (followups, then tasks,
+ * documents, solutions, validations), not in time order: a "latest entry" read the last group instead. Stable:
+ * entries without a date keep their place at the end.
+ */
+export function chronological<T>(entries: T[], dateOf: (e: T) => unknown): T[] {
+  const key = (e: T) => {
+    const d = dateOf(e);
+    return typeof d === "string" && d ? d.replace("T", " ") : "\uffff";
+  };
+  return entries.map((e, i) => ({ e, i, k: key(e) }))
+    .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.i - b.i))
+    .map((x) => x.e);
+}
+
 export function timelineInput(kind: TimelineKind, input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...input };
   for (const [v1, v2] of Object.entries(TIMELINE_V1[kind])) {

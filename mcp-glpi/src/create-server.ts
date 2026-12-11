@@ -29,7 +29,7 @@ import { registerV1Tools } from "./tools-v1.js";
 import { registerV2Tools } from "./tools-v2.js";
 import { v1CompatToolNames } from "./tools-v1-compat.js";
 
-export const SERVER_VERSION = "3.11.0";
+export const SERVER_VERSION = "3.12.0";
 
 export interface CreatedServer {
   server: McpServer;
@@ -169,7 +169,7 @@ export function createGlpiServer(instance: InstanceConfig, opts: CreateServerOpt
   // Tool selection — installed last so a dropped tool never reaches the layers above.
   const filter = installToolFilter(server, filterOptions);
 
-  if (instance.enableV1) registerV1Tools(server, v1);
+  if (instance.enableV1) registerV1Tools(server, v1, { followupAuthor: isToolSelected("glpi_create_user", filterOptions) });
   if (instance.enableV2) registerV2Tools(server, v2, { v1Compat });
 
   // Catalogues an agent needs before composing a ticket (entities, categories,

@@ -5,6 +5,15 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-11
+
+### Fixed
+- A review of every tool against GLPI 10, 11 and 12: empty page instead of 400 past the end of a listing; search
+  criteria checked; knowledge base categories on GLPI 12; ticket rules on GLPI 10; approvals answered with GLPI's
+  status codes; ticket status 10 (Approval); dropdown names and 403s explained for technician profiles; change
+  approvals in the timeline. API v2: removing a team member, rule collection names, user login and article text,
+  values that made GLPI answer 500 refused with the reason, timeline oldest first. See mcp-glpi/CHANGELOG.md.
+
 ## [3.11.0] - 2026-12-11
 
 ### Added

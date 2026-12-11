@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { catalogueRead } from "./catalogue.js";
 import { jsonResult, type makeWrap } from "@nextoolsolutions/mcp-glpi-core";
 import type { GlpiV2Config, ITILItemtype } from "./glpi-v2-client.js";
 import {
@@ -21,7 +22,7 @@ import { solutionCatalogue, solutionFieldsSchema, solutionInputV2 } from "./solu
 import {
   followupFieldsSchemaV2Only, taskFieldsSchemaV2Only, taskInputV1, timelineInputV2, validationTargetV1,
 } from "./timeline-fields.js";
-import { addTeamMemberOnce, itilInput, setActors as setItilActors, type Actor } from "./itil-input.js";
+import { addTeamMemberOnce, chronological, itilInput, setActors as setItilActors, type Actor } from "./itil-input.js";
 import { MY_TICKET_ROLES, TICKET_SORT_FIELDS, TICKET_STATUS_FILTERS, normalizeStatuses } from "./ticket-lists.js";
 
 const idSchema = () => itemIdSchema();
@@ -207,7 +208,11 @@ const UNSUPPORTED: Record<string, string> = {
 
 export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, deps: V1CompatDeps): void {
   const { wrap, labelItil, withStatusFilter } = deps;
-  const rangeSchema = z.string().optional().describe("Pagination range, e.g. 0-49");
+  const rangeSchema = z
+    .string()
+    .regex(/^\d+-\d+$/, "must be start-end, e.g. 0-49 (first 50 items)")
+    .optional()
+    .describe("Pagination range start-end, e.g. 0-49");
   const expandSchema = z.boolean().optional().describe("Expand dropdown IDs to names");
   const statusEnum = () => z.enum(TICKET_STATUS_FILTERS);
   const statusSchema = () => z.union([statusEnum(), z.array(statusEnum())]).optional();
@@ -227,7 +232,7 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
 
   async function timeline(itemtype: ITILItemtype, itemId: number | string): Promise<Row[]> {
     const raw = await listTimeline(config, itemtype, itemId);
-    return (Array.isArray(raw) ? (raw as Row[]) : []).map(timelineRow);
+    return chronological((Array.isArray(raw) ? (raw as Row[]) : []).map(timelineRow), (r) => r.date);
   }
 
   function page<T>(rows: T[], range: string | undefined): T[] {
@@ -279,7 +284,7 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
           .describe("Which link to the user: requester, assigned (technician), observer, or any (default)"),
         status: statusSchema().describe(
           "Statuses to include (default open = not solved nor closed): new, assigned (= processing), planned, " +
-            "pending, solved, closed, open. One name or a list.",
+            "pending, solved, closed, approval (GLPI 11+), open. One name or a list.",
         ),
         sort: ticketSortSchema(),
         order: orderSchema(),
@@ -405,11 +410,10 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
       inputSchema: z.object({
         ticketId: idSchema(),
         ...followupFieldsSchemaV2Only,
-        users_id: z.number().int().positive().optional().describe("Author user ID (default: session user)"),
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ ticketId, users_id: _author, ...p }) =>
+    wrap(async ({ ticketId, ...p }) =>
       jsonResult({ data: await addFollowup(config, "Ticket", ticketId, await timelineInputV2(config, "followup", p)) }),
     ),
   );
@@ -711,13 +715,13 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
     ["glpi_list_users", "List users", "List GLPI users (id, username, first and last name, e-mails).", listUsers],
     ["glpi_list_groups", "List groups", "List GLPI groups.", listGroups],
     ["glpi_list_entities", "List entities", "List the GLPI entities the connected user may see.", listEntities],
-    ["glpi_list_itil_categories", "List ITIL categories", "List the ticket categories (ITIL categories).", listITILCategories],
-    ["glpi_list_locations", "List locations", "List GLPI locations.", listLocations],
+    ["glpi_list_itil_categories", "List ITIL categories", "List the ticket categories (ITIL categories).", (c, p) => catalogueRead("itilcategory", () => listITILCategories(c, p))],
+    ["glpi_list_locations", "List locations", "List GLPI locations.", (c, p) => catalogueRead("location", () => listLocations(c, p))],
     ["glpi_list_solution_types", "List solution types", "List solution types, to pass as solutiontypes_id when adding a solution.", (c, p) => solutionCatalogue("types", () => listSolutionTypes(c, p))],
     ["glpi_list_solution_templates", "List solution templates", "List solution templates (predefined solution text and type), to pass as solutiontemplates_id when adding a solution.", (c, p) => solutionCatalogue("templates", () => listSolutionTemplates(c, p))],
     ["glpi_list_documents", "List documents", "List GLPI documents (name, file name, type).", listDocuments],
     ["glpi_list_knowbase_items", "List knowledge base articles", "List knowledge base articles (id, title, summary). Open one with glpi_get_knowbase_item.", listKBArticles],
-    ["glpi_list_knowbase_categories", "List knowledge base categories", "List the knowledge base categories.", listKBCategories],
+    ["glpi_list_knowbase_categories", "List knowledge base categories", "List the knowledge base categories.", (c, p) => catalogueRead("kbcategory", () => listKBCategories(c, p))],
   ];
   for (const [name, title, description, fn] of lists) {
     server.registerTool(
@@ -735,8 +739,8 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
     ["glpi_get_user", "Get user", "Retrieve a GLPI user by ID.", "userId", getUser],
     ["glpi_get_group", "Get group", "Retrieve a GLPI group by ID.", "groupId", getGroup],
     ["glpi_get_entity", "Get entity", "Retrieve a GLPI entity by ID.", "entityId", getEntity, true],
-    ["glpi_get_itil_category", "Get ITIL category", "Retrieve a ticket category by ID.", "categoryId", getITILCategory],
-    ["glpi_get_location", "Get location", "Retrieve a GLPI location by ID.", "locationId", getLocation],
+    ["glpi_get_itil_category", "Get ITIL category", "Retrieve a ticket category by ID.", "categoryId", (c, i) => catalogueRead("itilcategory", () => getITILCategory(c, i))],
+    ["glpi_get_location", "Get location", "Retrieve a GLPI location by ID.", "locationId", (c, i) => catalogueRead("location", () => getLocation(c, i))],
     ["glpi_get_document", "Get document", "Retrieve the record of a GLPI document by ID (not the file).", "documentId", getDocument],
     ["glpi_get_knowbase_item", "Get knowledge base article", "Retrieve a knowledge base article by ID, with its full text.", "knowbaseId", getKBArticle],
     ["glpi_get_knowbase_category", "Get knowledge base category", "Retrieve a knowledge base category by ID.", "categoryId", getKBCategory],
@@ -835,7 +839,7 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
       title: "Get ticket stats",
       description:
         "Ticket counts per built-in status (New, Processing assigned/planned, Pending, Solved, Closed), " +
-        "other_status_count for codes outside 1–6, and the total, without listing the tickets. Counts cover every " +
+        "other_status_count for codes outside 1–6 and 10, and the total, without listing the tickets. Counts cover every " +
         "ticket the connected user may see (deleted ones left out). Report other statuses separately and check " +
         "counts_consistent before reporting an exact breakdown.",
       inputSchema: z.object({ criteria: criteriaSchema() }),
@@ -852,7 +856,7 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
       const by_status = codes.map((code, i) => ({ status: TICKET_STATUS[Number(code)], code: Number(code), count: per[i] }));
       const counts_consistent = total === other + per.reduce((sum, n) => sum + n, 0);
       const notes: string[] = [];
-      if (other > 0) notes.push("other_status_count includes status codes outside GLPI's built-in statuses 1–6; do not assign them a built-in status.");
+      if (other > 0) notes.push("other_status_count includes status codes outside GLPI's built-in statuses (1–6, 10); do not assign them a built-in status.");
       if (!counts_consistent) notes.push("Counts were read separately and do not reconcile; tickets may have changed during collection. Retry before reporting an exact breakdown.");
       return jsonResult({
         data: { total, by_status, other_status_count: other, counts_consistent, ...(notes.length ? { note: notes.join(" ") } : {}) },

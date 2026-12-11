@@ -19,6 +19,7 @@ import { GlpiHttpError } from "@nextoolsolutions/mcp-glpi-core";
 import { getSolutionTemplate, type GlpiV2Config } from "./glpi-v2-client.js";
 import { itemIdSchema } from "./ids.js";
 import { timelineInput } from "./itil-input.js";
+import { checkTimelineV2 } from "./timeline-fields.js";
 
 /** The solution fields of the v1-named tools (glpi_add_solution, glpi_add_change_solution, glpi_add_problem_solution). */
 export const solutionFieldsSchema = {
@@ -127,6 +128,7 @@ export async function solutionInputV2(
     }
   }
 
+  checkTimelineV2("solution", out);
   if (!hasText(out.content)) throw new Error(NEEDS_TEXT);
   return out;
 }

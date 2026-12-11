@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { catalogueRead } from "./catalogue.js";
 import {
   MAX_RESPONSE_CHARS,
   jsonResult,
@@ -10,7 +11,7 @@ import { itemIdSchema } from "./ids.js";
 import { TICKET_STATUS_FILTERS, normalizeStatuses, statusCodes } from "./ticket-lists.js";
 import { statusKind, v2Labels, withV2Labels, type LabelKind } from "./labels.js";
 import { registerV1CompatTools } from "./tools-v1-compat.js";
-import { addTeamMemberOnce, itilInput, setActors, teamMemberInput, timelineInput } from "./itil-input.js";
+import { addTeamMemberOnce, chronological, itilInput, setActors, teamMemberInput, timelineInput } from "./itil-input.js";
 import { solutionCatalogue, solutionInputV2 } from "./solution-input.js";
 import { timelineInputV2 } from "./timeline-fields.js";
 import {
@@ -123,6 +124,8 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
   });
 
   const itilItemtypeSchema = z.enum(["Ticket", "Change", "Problem"]).describe("ITIL item type");
+  /** Approvals exist on tickets and changes only (GLPI has no problem validation; the route answered 404). */
+  const approvalItemtypeSchema = z.enum(["Ticket", "Change"]).describe("Ticket or Change (problems have no approvals)");
 
   /** Default order of the ITIL listings: latest update first (the API default is id ascending). */
   const RECENT_FIRST = "date_mod:desc";
@@ -258,7 +261,8 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
           .optional()
           .describe(
             "Only tickets in these statuses: new, assigned (= processing), planned, pending, solved, closed, " +
-              "or open (= new + assigned + planned + pending). One name or a list. Default: every status.",
+              "approval (GLPI 11+: waiting for approval), or open (= every status but solved and closed). One name or a " +
+            "list. Default: every status.",
           ),
       }),
       outputSchema: z.object({}).passthrough(),
@@ -449,10 +453,10 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     {
       title: "List timeline",
       description:
-        "Timeline entries (followups, solutions, tasks, validations) of a Ticket, Change or Problem, in " +
-        "the order GLPI returns them. Paged with start/limit over the whole timeline (the API sends every " +
-        "entry; the page is cut here) and `total` gives the number of entries. Validation and solution " +
-        "statuses carry status_name, task states state_name.",
+        "Timeline entries (followups, solutions, tasks, validations) of a Ticket, Change or Problem, oldest " +
+        "first. Paged with start/limit over the whole timeline (the API sends every entry; the page is cut here) " +
+        "and `total` gives the number of entries; for the latest entries start at total - limit. Validation and " +
+        "solution statuses carry status_name, task states state_name.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
@@ -463,10 +467,14 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     },
     wrap(async ({ itemtype, itemId, start, limit }) => {
       const raw = await listTimeline(config, itemtype, itemId);
-      const entries = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [];
+      const entries = chronological(Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [], (e) => {
+        const item = (e.item ?? {}) as Record<string, unknown>;
+        return item.date ?? item.date_creation ?? item.submission_date;
+      });
       // The API ignores start/limit on /Timeline (checked on GLPI 11.0.7): the page is cut from the full list.
       const from = start ?? 0;
-      const page = limit === undefined ? entries.slice(from) : entries.slice(from, from + limit);
+      const size = Math.min(Math.max(limit ?? 25, 1), 100);
+      const page = entries.slice(from, from + size);
       const labels = page.length ? await v2Labels(config) : undefined;
       const data = labels
         ? page.map((e) =>
@@ -554,9 +562,9 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_add_validation",
     {
       title: "Add validation request",
-      description: "Request validation for a Ticket, Change or Problem.",
+      description: "Request validation (approval) for a Ticket or Change.",
       inputSchema: z.object({
-        itemtype: itilItemtypeSchema,
+        itemtype: approvalItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
         input: z.record(z.unknown()).describe(
           'Validation data: { "requested_approver_type": "User" | "Group", "requested_approver_id": <ID>, ' +
@@ -576,7 +584,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       title: "Update validation",
       description: "Approve or refuse a validation request.",
       inputSchema: z.object({
-        itemtype: itilItemtypeSchema,
+        itemtype: approvalItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
         validationId: itemIdSchema("Validation ID"),
         input: z.record(z.unknown()).describe(
@@ -638,17 +646,22 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_remove_team_member",
     {
       title: "Remove team member",
-      description: "Remove a team member from an ITIL item.",
+      description:
+        "Remove a user, group or supplier from the team of an ITIL item, in one role (requester, assigned or " +
+        "observer), as listed by glpi_v2_list_team_members.",
       inputSchema: z.object({
         itemtype: itilItemtypeSchema,
         itemId: itemIdSchema("Item ID"),
-        memberId: itemIdSchema("Team member ID"),
+        input: z.record(z.unknown()).describe(
+          'Member to remove: { "type": "User" | "Group" | "Supplier", "id": <member ID>, "role": "requester" | "assigned" | "observer" }',
+        ),
       }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ itemtype, itemId, memberId }) => {
-      await removeTeamMember(config, itemtype, itemId, memberId);
-      return jsonResult({ ok: true });
+    wrap(async ({ itemtype, itemId, input }) => {
+      const member = teamMemberInput(input as Record<string, unknown>);
+      await removeTeamMember(config, itemtype, itemId, member);
+      return jsonResult({ ok: true, ...member });
     }),
   );
 
@@ -698,7 +711,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       title: "Create user",
       description: "Create a new user.",
       inputSchema: z.object({
-        input: z.record(z.unknown()).describe('User data (e.g. { "name": "jdoe", "realname": "Doe", "firstname": "John" })'),
+        input: z.record(z.unknown()).describe('User data (e.g. { "username": "jdoe", "realname": "Doe", "firstname": "John" }; the v1 name for the login, name, is accepted)'),
       }),
       outputSchema: z.object({}).passthrough(),
     },
@@ -790,7 +803,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       title: "Create KB article",
       description: "Create a new knowledge base article.",
       inputSchema: z.object({
-        input: z.record(z.unknown()).describe('Article data (e.g. { "name": "How to...", "answer": "<p>Steps...</p>" })'),
+        input: z.record(z.unknown()).describe('Article data (e.g. { "name": "How to...", "content": "<p>Steps...</p>" }; the v1 name answer is accepted)'),
       }),
       outputSchema: z.object({}).passthrough(),
     },
@@ -821,7 +834,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await listKBCategories(config, p))),
+    wrap(async (p) => jsonResult(await catalogueRead("kbcategory", () => listKBCategories(config, p)))),
   );
 
   server.registerTool(
@@ -847,7 +860,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await listITILCategories(config, p))),
+    wrap(async (p) => jsonResult(await catalogueRead("itilcategory", () => listITILCategories(config, p)))),
   );
 
   server.registerTool(
@@ -858,7 +871,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: z.object({ categoryId: itemIdSchema("Category ID") }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ categoryId }) => jsonResult(await getITILCategory(config, categoryId))),
+    wrap(async ({ categoryId }) => jsonResult(await catalogueRead("itilcategory", () => getITILCategory(config, categoryId)))),
   );
 
   server.registerTool(
@@ -869,7 +882,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await listLocations(config, p))),
+    wrap(async (p) => jsonResult(await catalogueRead("location", () => listLocations(config, p)))),
   );
 
   server.registerTool(
@@ -880,7 +893,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await listRequestTypes(config, p))),
+    wrap(async (p) => jsonResult(await catalogueRead("requesttype", () => listRequestTypes(config, p)))),
   );
 
   server.registerTool(
@@ -1105,7 +1118,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       title: "Create document",
       description: "Create a new document record (metadata only — file upload requires multipart).",
       inputSchema: z.object({
-        input: z.record(z.unknown()).describe('Document data (e.g. { "name": "Report Q1", "filename": "report.pdf" })'),
+        input: z.record(z.unknown()).describe('Document data (e.g. { "name": "Report Q1", "comment": "..." }; filename is set by GLPI from the uploaded file)'),
       }),
       outputSchema: z.object({}).passthrough(),
     },
@@ -1153,7 +1166,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     "glpi_v2_list_rule_collections",
     {
       title: "List rule collections",
-      description: "List all available rule collections (e.g. RuleTicket, RuleMailCollector, etc.).",
+      description: "List the available rule collections (e.g. Ticket, Change, MailCollector, Asset): pass the name as listed, without the Rule prefix.",
       inputSchema: z.object({}),
       outputSchema: z.object({}).passthrough(),
     },
@@ -1166,7 +1179,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       title: "List rules",
       description: "List rules within a specific collection.",
       inputSchema: z.object({
-        collection: z.string().describe("Rule collection name (e.g. RuleTicket)"),
+        collection: z.string().describe("Rule collection name as listed by glpi_v2_list_rule_collections, e.g. Ticket (not RuleTicket)"),
         filter: z.string().optional().describe("RSQL filter"),
         start: z.number().optional().describe("Offset"),
         limit: z.number().optional().describe("Max items"),

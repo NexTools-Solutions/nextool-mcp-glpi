@@ -1,7 +1,7 @@
 /**
  * Webhook endpoints of the GLPI REST API.
  *
- * Webhooks exist from GLPI 10.0.7 and are a first-class itemtype in 11. Older
+ * Webhooks are a GLPI 11 itemtype (GLPI 10.0.x has no Webhook class). Older
  * instances answer ERROR_RESOURCE_NOT_FOUND_NOR_COMMONDBTM for /Webhook, so the
  * tools stay registered (the catalogue is static) and the error is translated
  * into something a human can act on — the glpi-10-nextools instance in this
@@ -14,8 +14,8 @@ import { glpiRequest, searchItems, type GlpiConfig } from "./glpi-client.js";
 const UNSUPPORTED_MARKER = "ERROR_RESOURCE_NOT_FOUND_NOR_COMMONDBTM";
 
 const UNSUPPORTED_MESSAGE =
-  "This GLPI instance does not expose the Webhook itemtype. Webhooks require GLPI 10.0.7 " +
-  "or newer (they are standard in GLPI 11). Check the instance version before retrying.";
+  "This GLPI instance does not expose the Webhook itemtype: webhooks require GLPI 11 or newer. Check the instance " +
+  "version before retrying.";
 
 /** Translates the "itemtype does not exist" error into an actionable message. */
 async function webhookRequest<T>(fn: () => Promise<T>): Promise<T> {

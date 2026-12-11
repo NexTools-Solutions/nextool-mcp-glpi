@@ -1,6 +1,6 @@
 # MCP GLPI — Tools Reference
 
-**Version:** 3.11.0 | **Tools:** 121 (66 read / 45 write / 10 destructive) | **Resources:** 4 | **Prompts:** 4
+**Version:** 3.12.0 | **Tools:** 121 (66 read / 45 write / 10 destructive) | **Resources:** 4 | **Prompts:** 4
 **Last updated:** 2026-12-11 – tables generated from the running server (`tools/list`), not by hand. Regenerate from `tools/list` at each release.
 
 Every tool is prefixed with `glpi_`. The **Kind** column is the MCP annotation the server
@@ -121,7 +121,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 |------|------|-------------|
 | `glpi_list_ticket_validations` | read | List approval/validation requests for a ticket, with requester and approver names (user_name, validator_name) and status_name in the GLPI user's language (status: 1 = not subject to approval, 2 = waiting, 3 = granted, 4 = refused). |
 | `glpi_create_ticket_validation` | write | Create an approval request on a ticket for a user (users_id_validate) or, on GLPI 11 or later, a group (groups_id_validate: any member can answer). |
-| `glpi_update_ticket_validation` | write | Approve/refuse a validation (status: accepted/refused) or change the approver. |
+| `glpi_update_ticket_validation` | write | Answer an approval request: answer approve or refuse (refuse needs comment_validation, the reason). Only the approver (or a user allowed to validate for them) can answer. |
 | `glpi_delete_ticket_validation` | destructive | Remove a validation request by ID. |
 
 ### Changes (4)
@@ -150,7 +150,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_search_user_by_email` | read | Find users by exact email address (returns the user items: id, login, real name, first name...). |
 | `glpi_list_search_options` | read | List available search fields for an itemtype. Critical for building search criteria with glpi_search. Returns field IDs, names, and types. |
 | `glpi_count_items` | read | Count matching items without transferring them — answers 'how many' in one cheap call. Use glpi_list_search_options to discover criteria field IDs. |
-| `glpi_get_ticket_stats` | read | Ticket counts per built-in status (New, Processing assigned/planned, Pending, Solved, Closed), other_status_count for codes outside 1–6, and the total, without listing the tickets. Report other statuses separately and check counts_consistent before reporting an exact breakdown. For open tickets only, filter status (field 12) equals 'notold'; unfiltered counts include solved and closed tickets. Optional criteria narrow the scope, e.g. one entity: [{field: 80, searchtype: 'equals', value: <entity id>}] (Ticket search option IDs: 80 = entity, 4 = requester, 5 = technician, 7 = category; same criteria shape as glpi_search). |
+| `glpi_get_ticket_stats` | read | Ticket counts per built-in status (New, Processing assigned/planned, Pending, Solved, Closed), other_status_count for codes outside 1–6 and 10, and the total, without listing the tickets. Report other statuses separately and check counts_consistent before reporting an exact breakdown. For open tickets only, filter status (field 12) equals 'notold'; unfiltered counts include solved and closed tickets. Optional criteria narrow the scope, e.g. one entity: [{field: 80, searchtype: 'equals', value: <entity id>}] (Ticket search option IDs: 80 = entity, 4 = requester, 5 = technician, 7 = category; same criteria shape as glpi_search). |
 
 ### Assets and reservations (16)
 
@@ -177,7 +177,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 
 | Tool | Kind | Description |
 |------|------|-------------|
-| `glpi_list_webhooks` | read | List configured webhooks (event, itemtype, target URL, active flag). Requires GLPI 10.0.7 or newer. |
+| `glpi_list_webhooks` | read | List configured webhooks (event, itemtype, target URL, active flag). Requires GLPI 11 or newer. |
 | `glpi_get_webhook` | read | Retrieve a webhook definition by ID, including its payload template. |
 | `glpi_create_webhook` | write | Create a webhook. Common fields: name, url, itemtype (e.g. Ticket), event (new, update, delete), is_active, payload, http_method, use_cra_challenge. |
 | `glpi_update_webhook` | write | Update a webhook definition by ID. |
@@ -217,7 +217,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_list_documents` | read | List documents with optional pagination. |
 | `glpi_get_document` | read | Retrieve a document by ID. |
 | `glpi_create_document` | write | Create a document (metadata). Fields: name, entities_id, comment, etc. |
-| `glpi_delete_document` | destructive | Permanently delete a document by ID. |
+| `glpi_delete_document` | destructive | Delete a document by ID: GLPI moves it to the trash (restorable from GLPI); the file is kept until it is purged there. |
 | `glpi_list_document_items` | read | List links between documents and other items. |
 | `glpi_get_document_item` | read | Retrieve a Document_Item link by ID. |
 | `glpi_create_document_item` | write | Create a link between a document and an item (Ticket, KnowbaseItem, etc.). |
@@ -229,7 +229,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 |------|------|-------------|
 | `glpi_list_knowbase_items` | read | List knowledge base articles with optional pagination. |
 | `glpi_get_knowbase_item` | read | Retrieve a knowledge base article by ID. |
-| `glpi_create_knowbase_item` | write | Create a new knowledge base article. Fields: name, answer (HTML content), knowbaseitemcategories_id, etc. |
+| `glpi_create_knowbase_item` | write | Create a new knowledge base article. Fields: name, answer (HTML content), is_faq, _categories (array of knowledge base category IDs, GLPI 10 and 11) or _parents (array of parent article IDs, GLPI 12, which has no categories). |
 | `glpi_update_knowbase_item` | write | Update a knowledge base article by ID. |
 | `glpi_delete_knowbase_item` | destructive | Permanently delete a knowledge base article. |
 | `glpi_list_knowbase_categories` | read | List knowledge base categories with optional pagination. |
@@ -259,7 +259,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 |------|------|-------------|
 | `glpi_list_itil_followup_templates` | read | List ITIL followup templates (predefined followup texts). |
 | `glpi_get_itil_followup_template` | read | Retrieve a followup template by ID. |
-| `glpi_create_itil_followup_template` | write | Create a new followup template. Fields: name, content, comment, itemtype (Ticket/Change/Problem). |
+| `glpi_create_itil_followup_template` | write | Create a new followup template. Fields: name, content (text, may use GLPI template variables), requesttypes_id (request source), is_private (0/1), pendingreasons_id (GLPI 11+), comment, entities_id, is_recursive. |
 | `glpi_update_itil_followup_template` | write | Update a followup template by ID. |
 | `glpi_get_full_session` | read | Get the full session info including active entity, profile, and user details. Useful for debugging and verifying the current session context. |
 | `glpi_list_itil_categories` | read | List ITIL categories (ticket/change/problem classification). |

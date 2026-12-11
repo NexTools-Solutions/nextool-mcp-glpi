@@ -557,6 +557,7 @@ export const TICKET_STATUS: Record<number, string> = {
   4: "Pending",
   5: "Solved",
   6: "Closed",
+  10: "Approval",
 };
 
 /** Search option ID of the status field on Ticket. */
@@ -612,7 +613,7 @@ export async function ticketStats(
   ]);
   const counts_consistent = total.total === other.total + by_status.reduce((sum, row) => sum + row.count, 0);
   const notes: string[] = [];
-  if (other.total > 0) notes.push("other_status_count includes status codes outside GLPI's built-in statuses 1–6; do not assign them a built-in status label.");
+  if (other.total > 0) notes.push("other_status_count includes status codes outside GLPI's built-in statuses (1–6, 10); do not assign them a built-in status label.");
   if (!counts_consistent) notes.push("Counts were read separately and do not reconcile; tickets may have changed during collection. Retry before reporting an exact breakdown.");
   return { total: total.total, by_status, other_status_count: other.total, counts_consistent, ...(notes.length ? { note: notes.join(" ") } : {}) };
 }

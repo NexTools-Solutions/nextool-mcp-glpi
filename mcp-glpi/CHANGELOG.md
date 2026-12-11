@@ -4,6 +4,41 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-11
+
+Review of every tool against GLPI 10, 11 and 12 and the hosted service's failures.
+
+### Fixed
+- Listings: a page past the last item is an empty page (GLPI answers 400 `ERROR_RANGE_EXCEED_TOTAL`); `range` must
+  be `start-end`. GLPI's error code (`[ERROR_...]`) is kept in error messages.
+- `glpi_search`: criteria are checked before GLPI answers a bare 400 (field given by name instead of its search option
+  ID, missing `searchtype` or `value`, bad `link`).
+- Knowledge base categories on GLPI 12, which removed them (articles are filed under parent articles): API v1 and v2
+  tools say so instead of answering 400 / 404.
+- `glpi_list_rules` on GLPI 10 (400 on the `sub_type` filter, 500 without it): read through `/Rule`.
+  `glpi_list_rule_criteria` / `glpi_list_rule_actions` with `rules_id` are filtered by GLPI (a rule outside the first
+  1000 rows came back empty).
+- `glpi_update_ticket_validation`: answers with `answer: approve | refuse` and sends GLPI's integer status (the
+  suggested `"accepted"` was not recognised); refusing needs `comment_validation`.
+- Ticket status 10 (Approval, GLPI 11 and 12): `open` includes it, `approval` filters it, ticket statistics count it.
+- Names: a dropdown the profile cannot read (ITIL category, request type, location, solution type, task category) is
+  named through a visible item (`add_keys_names`), so `category_name` is no longer null for technicians. A 403 on
+  listing ITIL categories, locations or request types says which right is missing and what still works.
+- `glpi_list_timeline` of a change includes its approvals; a group approver gets its `validator_name`.
+- `glpi_add_followup` takes `users_id` (author) only on servers with the administration tools: GLPI accepts any
+  author there without checking rights.
+- API v2: `glpi_v2_remove_team_member` takes the member (`type`, `id`, `role`, as GLPI's route needs; it always
+  answered 404); rule collections are named without the `Rule` prefix (`RuleTicket` is accepted); `glpi_v2_create_user`
+  / `update_user` convert `name` to `username` and the KB article tools `answer` to `content` (both were dropped);
+  approvals only on tickets and changes.
+- API v2 followups, tasks and solutions: values GLPI turns into a bare 500 are refused with the reason (a date that is
+  not `YYYY-MM-DD HH:MM:SS`, text in an ID, state or duration; a task ending before it starts); `planned_begin` with
+  `duration` gives the end; another author (`user`) is refused.
+- API v2 timeline (and `glpi_list_timeline` on a v2-only connection): oldest first (GLPI groups it by kind), paged
+  25 by default as described.
+- Descriptions: webhooks need GLPI 11; deleting a document moves it to the trash; followup template and knowledge base
+  article fields.
+
 ## [3.11.0] - 2026-12-11
 
 ### Added

@@ -324,6 +324,8 @@ export async function timelineInputV2(
     }
   }
 
+  checkTimelineV2(kind, out);
+
   // API v2 does not derive the duration from the planning, as the form and API v1 do.
   if (kind === "task" && (out.duration === undefined || out.duration === 0)
     && typeof out.planned_begin === "string" && typeof out.planned_end === "string") {
@@ -372,3 +374,119 @@ export const taskFieldsSchemaV2Only = (() => {
   const { pending: _p, pendingreasons_id: _r, ...rest } = taskFieldsSchema;
   return rest;
 })();
+
+/** GLPI's validation status codes (CommonITILValidation: WAITING 2, ACCEPTED 3, REFUSED 4; GLPI 10, 11 and 12). */
+const VALIDATION_STATUS: Record<string, number> = {
+  waiting: 2, approve: 3, approved: 3, accept: 3, accepted: 3, refuse: 4, refused: 4, reject: 4, rejected: 4,
+};
+
+/**
+ * Body of a v1 validation answer. GLPI stores the status as an integer: the words the tool used to suggest
+ * ("accepted") reached GLPI as text and were not recognised. Refusing without a reason is refused by GLPI too.
+ */
+export function validationAnswerV1(p: Record<string, unknown> & { answer?: string; comment_validation?: string }): Record<string, unknown> {
+  const { answer, ...rest } = p;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rest)) if (v !== undefined) out[k] = v;
+  if (answer !== undefined) out.status = VALIDATION_STATUS[answer];
+  if (typeof out.status === "string") {
+    const code = VALIDATION_STATUS[out.status.trim().toLowerCase()] ?? (/^\d+$/.test(out.status.trim()) ? Number(out.status) : undefined);
+    if (code === undefined) throw new Error('status must be 3 (approved), 4 (refused) or 2 (waiting); or use answer: "approve" | "refuse".');
+    out.status = code;
+  }
+  if (out.status === 4 && !(typeof out.comment_validation === "string" && out.comment_validation.trim())) {
+    throw new Error("Refusing an approval needs the reason in comment_validation. Nothing was saved.");
+  }
+  if (!Object.keys(out).length) throw new Error('Nothing to update: send answer ("approve" or "refuse").');
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// API v2 input checks. GLPI's API v2 writes what it gets: a date it cannot parse (DateTime) or text in a numeric
+// column fails inside GLPI as an uncaught exception, answered as a bare HTTP 500 with nothing saved and no reason
+// (seen in production on glpi_v2_add_task). The values are checked here and the reason given instead.
+// ---------------------------------------------------------------------------
+
+const V2_ID_FIELDS: Record<"followup" | "task" | "solution", string[]> = {
+  followup: ["request_type"],
+  task: ["user_tech", "group_tech", "category"],
+  solution: ["type"],
+};
+
+/** The author of a timeline entry: GLPI accepts any user there without checking rights (see V1ToolOptions). */
+const AUTHOR_KEYS = ["user", "users_id"];
+
+const DATE_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?$/;
+
+/** "YYYY-MM-DD HH:MM[:SS]" or the same with T -> "YYYY-MM-DD HH:MM:SS"; anything else refused. */
+export function v2DateTime(field: string, v: unknown): string {
+  const m = typeof v === "string" ? DATE_RE.exec(v.trim()) : null;
+  if (!m || Number.isNaN(Date.parse(`${m[1]}T${m[2]}${m[3] ?? ":00"}Z`))) {
+    throw new Error(
+      `${field} must be a date and time "YYYY-MM-DD HH:MM:SS" in the GLPI server's time (got ${JSON.stringify(v)}). ` +
+        "Nothing was saved.",
+    );
+  }
+  return `${m[1]} ${m[2]}${m[3] ?? ":00"}`;
+}
+
+function v2Id(field: string, v: unknown): number {
+  const raw = Array.isArray(v) && v.length === 1 ? v[0] : v;
+  const n = positiveId(raw);
+  if (n === undefined) {
+    throw new Error(
+      `${field} must be a numeric GLPI ID (got ${JSON.stringify(v)}); find it with a list or search tool. Nothing was saved.`,
+    );
+  }
+  return n;
+}
+
+export function checkTimelineV2(kind: "followup" | "task" | "solution", out: Record<string, unknown>): void {
+  const author = AUTHOR_KEYS.filter((k) => out[k] !== undefined && out[k] !== null);
+  if (author.length) {
+    throw new Error(
+      `${author.join(", ")}: the author is always the connected user. GLPI would accept any other user there ` +
+        "without checking rights, so this server does not send it. Nothing was saved.",
+    );
+  }
+  for (const f of V2_ID_FIELDS[kind]) {
+    if (out[f] === undefined || out[f] === null || out[f] === 0 || out[f] === "") {
+      if (out[f] === null || out[f] === "") delete out[f];
+      continue;
+    }
+    out[f] = v2Id(f, out[f]);
+  }
+  if (kind !== "task") return;
+  if (out.state !== undefined) {
+    const st = Number(out.state);
+    if (![0, 1, 2].includes(st) || (typeof out.state === "string" && !/^\d$/.test(out.state.trim()))) {
+      throw new Error(`state must be 0 (information), 1 (to do) or 2 (done) (got ${JSON.stringify(out.state)}). Nothing was saved.`);
+    }
+    out.state = st;
+  }
+  if (out.duration !== undefined) {
+    const d = Number(out.duration);
+    if (!Number.isInteger(d) || d < 0) {
+      throw new Error(`duration must be a whole number of seconds (got ${JSON.stringify(out.duration)}). Nothing was saved.`);
+    }
+    out.duration = d;
+  }
+  const hasBegin = out.planned_begin !== undefined && out.planned_begin !== null && out.planned_begin !== "";
+  const hasEnd = out.planned_end !== undefined && out.planned_end !== null && out.planned_end !== "";
+  if (hasBegin || hasEnd) {
+    // API v2 stores the planning as sent, skipping GLPI's own date check: an end before the start was saved.
+    if (!hasBegin || !hasEnd) {
+      if (hasBegin && typeof out.duration === "number" && out.duration > 0) {
+        out.planned_begin = v2DateTime("planned_begin", out.planned_begin);
+        out.planned_end = addSeconds(out.planned_begin as string, out.duration);
+        return;
+      }
+      throw new Error("A planned task needs planned_begin and planned_end (or planned_begin and duration). Nothing was saved.");
+    }
+    out.planned_begin = v2DateTime("planned_begin", out.planned_begin);
+    out.planned_end = v2DateTime("planned_end", out.planned_end);
+    if ((out.planned_end as string) <= (out.planned_begin as string)) {
+      throw new Error("planned_end must be after planned_begin. Nothing was saved.");
+    }
+  }
+}

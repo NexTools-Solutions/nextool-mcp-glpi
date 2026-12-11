@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { catalogueRead } from "./catalogue.js";
 import {
   jsonResult,
   makeWrap,
@@ -10,7 +11,7 @@ import {
   SOLUTION_NAMES,
   FOLLOWUP_NAMES,
   TASK_NAMES,
-  VALIDATION_NAMES,
+  validationSpecs,
   addCodeName,
   addNames,
   nameFollowups,
@@ -32,7 +33,8 @@ import { namedSearchRows } from "./search-columns.js";
 import { itemIdSchema } from "./ids.js";
 import { solutionCatalogue, solutionFieldsSchema, solutionInputV1 } from "./solution-input.js";
 import {
-  followupFieldsSchema, followupInputV1, taskFieldsSchema, taskInputV1, TASK_TOOL_DESCRIPTION, validationTargetV1,
+  followupFieldsSchema, followupInputV1, type FollowupFieldsInput, taskFieldsSchema, taskInputV1, TASK_TOOL_DESCRIPTION, validationAnswerV1,
+  validationTargetV1,
 } from "./timeline-fields.js";
 import {
   // Existing (Phase 0) — 48 tools
@@ -180,7 +182,16 @@ import {
  * Registered on a server whose write policy, payload formatting and create
  * idempotency are already installed (see index.ts).
  */
-export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
+export interface V1ToolOptions {
+  /**
+   * Lets glpi_add_followup take users_id (author). GLPI accepts any author on a followup without checking the
+   * caller's rights (GLPI 10, 11 and 12; on 11 and 12 that author may even be assigned to the ticket), so the
+   * parameter exists only on servers that enable the administration tools (preset admin, or no preset at all).
+   */
+  followupAuthor?: boolean;
+}
+
+export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1ToolOptions = {}): void {
   // ---------------------------------------------------------------------------
   // Result helpers (shared — see @nextoolsolutions/mcp-glpi-core)
   // ---------------------------------------------------------------------------
@@ -207,7 +218,11 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
   const idSchema = () => itemIdSchema();
   /** Entity IDs: 0 is the root entity. */
   const entityIdSchema = itemIdSchema("Entity ID", { allowZero: true });
-  const rangeSchema = z.string().optional().describe("Pagination range, e.g. 0-49");
+  const rangeSchema = z
+    .string()
+    .regex(/^\d+-\d+$/, "must be start-end, e.g. 0-49 (first 50 items)")
+    .optional()
+    .describe("Pagination range start-end, e.g. 0-49");
   const expandSchema = z.boolean().optional().describe("Expand dropdown IDs to names");
   const outData = () => z.object({ data: z.unknown() });
   const outRows = () =>
@@ -254,7 +269,8 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
         expand_dropdowns: expandSchema,
         status: statusSchema.describe(
           "Only tickets in these statuses: new, assigned (= processing), planned, pending, solved, closed, " +
-            "or open (= new + assigned + planned + pending). One name or a list. Default: every status.",
+            "approval (GLPI 11+: waiting for approval), or open (= every status but solved and closed). One name or a " +
+            "list. Default: every status.",
         ),
         sort: ticketSortSchema,
         order: orderSchema,
@@ -286,7 +302,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
           .describe("Which link to the user: requester, assigned (technician), observer, or any (default)"),
         status: statusSchema.describe(
           "Statuses to include (default open = not solved nor closed): new, assigned (= processing), planned, " +
-            "pending, solved, closed, open. One name or a list.",
+            "pending, solved, closed, approval (GLPI 11+), open. One name or a list.",
         ),
         sort: ticketSortSchema,
         order: orderSchema,
@@ -585,13 +601,29 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
       inputSchema: z.object({
         ticketId: idSchema(),
         ...followupFieldsSchema,
-        users_id: z.number().int().positive().optional().describe("Author user ID (default: session user)"),
+        ...(opts.followupAuthor
+          ? {
+              users_id: z
+                .number()
+                .int()
+                .positive()
+                .optional()
+                .describe(
+                  "Author user ID, to record the followup on behalf of someone else (administration; default: the " +
+                    "connected user). Only when the user asked for it explicitly.",
+                ),
+            }
+          : {}),
       }),
       outputSchema: outData(),
     },
     wrap(async ({ ticketId, users_id, ...p }) =>
       jsonResult({
-        data: await addFollowup(config, { itemtype: "Ticket", items_id: ticketId, users_id, ...followupInputV1(p) }),
+        data: await addFollowup(config, {
+          itemtype: "Ticket", items_id: ticketId,
+          ...(opts.followupAuthor && typeof users_id === "number" ? { users_id } : {}),
+          ...followupInputV1(p as FollowupFieldsInput),
+        }),
       }),
     ),
   );
@@ -709,17 +741,33 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_update_ticket_validation",
     {
       title: "Update ticket validation",
-      description: "Approve/refuse a validation (status: accepted/refused) or change the approver.",
+      description:
+        "Answer an approval request: answer approve or refuse (refuse needs comment_validation, the reason). " +
+        "Only the approver (or a user allowed to validate for them) can answer.",
       inputSchema: z.object({
         validationId: idSchema(),
-        input: z.record(z.unknown()).describe("e.g. {status: 'accepted'} or {users_id_validate: 2}"),
+        answer: z.enum(["approve", "refuse"]).optional().describe("approve or refuse the request"),
+        comment_validation: z.string().optional().describe("Approver's comment; required when refusing"),
+        input: z
+          .record(z.unknown())
+          .optional()
+          .describe("Other raw fields (rarely needed). status: 3 = approved, 4 = refused, 2 = waiting"),
       }),
       outputSchema: outData(),
     },
-    wrap(async ({ validationId, input }) =>
-      jsonResult({ data: await updateTicketValidation(config, validationId, input as Record<string, unknown>) }),
+    wrap(async ({ validationId, answer, comment_validation, input }) =>
+      jsonResult({
+        data: await updateTicketValidation(
+          config, validationId, validationAnswerV1({
+            ...(input as Record<string, unknown> | undefined),
+            ...(answer !== undefined ? { answer } : {}),
+            ...(comment_validation !== undefined ? { comment_validation } : {}),
+          }),
+        ),
+      }),
     ),
   );
+
 
   server.registerTool(
     "glpi_delete_ticket_validation",
@@ -835,7 +883,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_delete_document",
     {
       title: "Delete document",
-      description: "Permanently delete a document by ID.",
+      description: "Delete a document by ID: GLPI moves it to the trash (restorable from GLPI); the file is kept until it is purged there.",
       inputSchema: z.object({ documentId: idSchema() }),
       outputSchema: outData(),
     },
@@ -926,7 +974,10 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_create_knowbase_item",
     {
       title: "Create knowledge base item",
-      description: "Create a new knowledge base article. Fields: name, answer (HTML content), knowbaseitemcategories_id, etc.",
+      description:
+        "Create a new knowledge base article. Fields: name, answer (HTML content), is_faq, _categories (array of " +
+        "knowledge base category IDs, GLPI 10 and 11) or _parents (array of parent article IDs, GLPI 12, which has no " +
+        "categories).",
       inputSchema: z.object({ input: z.record(z.unknown()).describe("Knowledge base item fields") }),
       outputSchema: outData(),
     },
@@ -1253,7 +1304,9 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     "glpi_create_itil_followup_template",
     {
       title: "Create followup template",
-      description: "Create a new followup template. Fields: name, content, comment, itemtype (Ticket/Change/Problem).",
+      description:
+        "Create a new followup template. Fields: name, content (text, may use GLPI template variables), " +
+        "requesttypes_id (request source), is_private (0/1), pendingreasons_id (GLPI 11+), comment, entities_id, is_recursive.",
       inputSchema: z.object({ input: z.record(z.unknown()).describe("Template fields") }),
       outputSchema: outData(),
     },
@@ -1535,7 +1588,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
       outputSchema: outData(),
     },
     wrap(async ({ range, expand_dropdowns }) => {
-      const result = await listITILCategories(config, { range, expand_dropdowns });
+      const result = await catalogueRead("itilcategory", () => listITILCategories(config, { range, expand_dropdowns }));
       return jsonResult({ data: Array.isArray(result) ? result : [] });
     }),
   );
@@ -1548,7 +1601,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
       inputSchema: z.object({ categoryId: idSchema() }),
       outputSchema: outData(),
     },
-    wrap(async ({ categoryId }) => jsonResult({ data: (await getITILCategory(config, categoryId)) ?? {} })),
+    wrap(async ({ categoryId }) => jsonResult({ data: (await catalogueRead("itilcategory", () => getITILCategory(config, categoryId))) ?? {} })),
   );
 
   // ===========================================================================
@@ -1701,7 +1754,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
       outputSchema: outData(),
     },
     wrap(async ({ range, expand_dropdowns }) => {
-      const result = await listLocations(config, { range, expand_dropdowns });
+      const result = await catalogueRead("location", () => listLocations(config, { range, expand_dropdowns }));
       return jsonResult({ data: Array.isArray(result) ? result : [] });
     }),
   );
@@ -1714,7 +1767,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
       inputSchema: z.object({ locationId: idSchema() }),
       outputSchema: outData(),
     },
-    wrap(async ({ locationId }) => jsonResult({ data: (await getLocation(config, locationId)) ?? {} })),
+    wrap(async ({ locationId }) => jsonResult({ data: (await catalogueRead("location", () => getLocation(config, locationId))) ?? {} })),
   );
 
   // ===========================================================================
@@ -2079,7 +2132,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
       title: "Get ticket stats",
       description:
         "Ticket counts per built-in status (New, Processing assigned/planned, Pending, Solved, Closed), " +
-        "other_status_count for codes outside 1–6, and the total, without listing the tickets. " +
+        "other_status_count for codes outside 1–6 and 10, and the total, without listing the tickets. " +
         "Report other statuses separately and check counts_consistent before reporting an exact breakdown. " +
         "For open tickets only, filter status (field 12) equals 'notold'; unfiltered counts include solved and closed tickets. " +
         "Optional criteria narrow the scope, e.g. one entity: " +
@@ -2122,7 +2175,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
     wrap(async ({ itemtype, itemId, range, order }) => {
       const { entries, omitted } = await listTimelineParts(config, itemtype, itemId, { range, order });
       const named = await addNames(config, entries, (e) =>
-        e.type === "task" ? TASK_NAMES : e.type === "solution" ? SOLUTION_NAMES : e.type === "validation" ? VALIDATION_NAMES : FOLLOWUP_NAMES,
+        e.type === "task" ? TASK_NAMES : e.type === "solution" ? SOLUTION_NAMES : e.type === "validation" ? validationSpecs(e) : FOLLOWUP_NAMES,
       );
       const labels = await sessionLabels(config);
       const labelled = named.map((e) =>
@@ -2142,7 +2195,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
   );
 
   // ===========================================================================
-  // WEBHOOKS (8 tools) — GLPI 10.0.7+ / 11
+  // WEBHOOKS (8 tools) — GLPI 11+
   // ===========================================================================
 
   server.registerTool(
@@ -2151,7 +2204,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig): void {
       title: "List webhooks",
       description:
         "List configured webhooks (event, itemtype, target URL, active flag). " +
-        "Requires GLPI 10.0.7 or newer.",
+        "Requires GLPI 11 or newer.",
       inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema }),
       outputSchema: outData(),
     },

@@ -13,6 +13,7 @@
  * A lookup the user has no right to (403) or that fails leaves the name null.
  */
 
+import { GlpiHttpError } from "@nextoolsolutions/mcp-glpi-core";
 import { glpiRequest, v1CredentialKey, type GlpiConfig } from "./glpi-client.js";
 import { LABELS, sessionLabels, statusKind, type LabelKind, type LabelTable } from "./labels.js";
 
@@ -46,6 +47,30 @@ function toId(v: unknown, allowZero: boolean): number | undefined {
   return n;
 }
 
+/**
+ * Where a name can still be read when GET /<itemtype>/<id> is forbidden. The default Technician, Hotliner and
+ * Self-Service profiles have no READ on dropdowns such as ITIL categories (403), yet GLPI's add_keys_names gives
+ * the name of a foreign key on any item the user can see, without that right: one visible row using the ID is
+ * enough. Without such a row the name stays null, as before.
+ */
+const NAME_HOSTS: Record<string, [host: string, field: string]> = {
+  ITILCategory: ["Ticket", "itilcategories_id"],
+  RequestType: ["Ticket", "requesttypes_id"],
+  Location: ["Ticket", "locations_id"],
+  SolutionType: ["ITILSolution", "solutiontypes_id"],
+  TaskCategory: ["TicketTask", "taskcategories_id"],
+};
+
+async function nameThroughHost(config: GlpiConfig, itemtype: string, i: number): Promise<string | null> {
+  const host = NAME_HOSTS[itemtype];
+  if (!host) return null;
+  const [hostType, field] = host;
+  const q = new URLSearchParams({ range: "0-0", [`searchText[${field}]`]: `^${i}$`, "add_keys_names[]": field });
+  const rows = await glpiRequest<Array<{ _keys_names?: Record<string, unknown> }>>(config, "GET", `/${hostType}?${q}`);
+  const v = Array.isArray(rows) ? rows[0]?._keys_names?.[field] : undefined;
+  return typeof v === "string" && v.trim() ? v : null;
+}
+
 /** Resolves names for IDs of one itemtype; unknown or forbidden ones map to null. */
 export async function resolveNames(
   config: GlpiConfig,
@@ -72,8 +97,15 @@ export async function resolveNames(
         try {
           const item = await glpiRequest<Record<string, unknown>>(config, "GET", `/${itemtype}/${i}`);
           value = displayName(itemtype, item);
-        } catch {
+        } catch (e) {
           value = null;
+          if (e instanceof GlpiHttpError && e.status === 403) {
+            try {
+              value = await nameThroughHost(config, itemtype, i);
+            } catch {
+              value = null;
+            }
+          }
         }
         out.set(i, value);
         if (cache.size >= MAX_CACHE_ENTRIES) cache.clear();
@@ -186,6 +218,18 @@ export const VALIDATION_NAMES: NameSpec[] = [
   { field: "users_id_validate", itemtype: "User", as: "validator_name" },
 ];
 
+/**
+ * GLPI 11 and 12 name the approver by itemtype_target + items_id_target (a user or a group); users_id_validate is
+ * only who answered. A group approval had no validator_name.
+ */
+export function validationSpecs(row: Record<string, unknown>): NameSpec[] {
+  const t = row.itemtype_target;
+  if (t === "Group" || (t === "User" && !Number(row.users_id_validate))) {
+    return [VALIDATION_NAMES[0], { field: "items_id_target", itemtype: String(t), as: "validator_name" }];
+  }
+  return VALIDATION_NAMES;
+}
+
 export const TICKET_NAMES: NameSpec[] = [
   { field: "users_id_recipient", itemtype: "User", as: "recipient_name" },
   { field: "users_id_lastupdater", itemtype: "User", as: "lastupdater_name" },
@@ -206,7 +250,7 @@ export async function nameTasks<T extends Record<string, unknown>>(config: GlpiC
 
 export async function nameValidations<T extends Record<string, unknown>>(config: GlpiConfig, rows: T[]): Promise<T[]> {
   const labels = await sessionLabels(config);
-  return addCodeName(await addNames(config, rows, VALIDATION_NAMES), "status", "status_name", labels.validation_status);
+  return addCodeName(await addNames(config, rows, validationSpecs), "status", "status_name", labels.validation_status);
 }
 
 /** `[field, as, kind]`: adds `as` = label of row[field] in the table's `kind`. */

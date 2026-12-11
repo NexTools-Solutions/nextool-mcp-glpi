@@ -40,7 +40,7 @@ function glpi() {
       // Counts: a one-row page whose Content-Range carries the total of the filter.
       if (u.searchParams.get("limit") === "1") {
         const filter = u.searchParams.get("filter") ?? "";
-        const total = /status\.id==2/.test(filter) ? 2 : /status\.id==1/.test(filter) ? 1 : /status\.id=out=/.test(filter) ? 1 : /status\.id==/.test(filter) ? 0 : 4;
+        const total = /status\.id==2(?!\d)/.test(filter) ? 2 : /status\.id==1(?!\d)/.test(filter) ? 1 : /status\.id=out=/.test(filter) ? 1 : /status\.id==/.test(filter) ? 0 : 4;
         return new Response(JSON.stringify(TICKETS.slice(0, 1)), {
           status: 206,
           headers: { "Content-Type": "application/json", "Content-Range": `0-0/${total}` },
@@ -126,7 +126,7 @@ describe("v1Compat", () => {
     assert.equal(rows[0].assigned[0].name, "Rafael");
     assert.deepEqual(any.structuredContent.user, { id: 124, name: "Rafael Souza" });
     const list = g.calls.find((c) => c.path.endsWith("/Assistance/Ticket"))!;
-    assert.match(decodeURIComponent(list.query), /filter=status\.id=in=\(1,2,3,4\)/);
+    assert.match(decodeURIComponent(list.query), /filter=status\.id=in=\(1,2,3,4,10\)/);
     assert.match(decodeURIComponent(list.query), /sort=date_mod:desc/);
 
     const assigned = (await client.callTool({ name: "glpi_list_my_tickets", arguments: { role: "assigned" } })) as { structuredContent: Record<string, unknown> };

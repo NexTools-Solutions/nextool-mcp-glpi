@@ -32,10 +32,14 @@ export const TICKET_STATUS_FILTERS = [
   "pending",
   "solved",
   "closed",
+  "approval",
 ] as const;
 export type TicketStatusFilter = (typeof TICKET_STATUS_FILTERS)[number];
 
-/** Status name -> GLPI code; "open" -> the search special value "notold" (codes 1-4). */
+/**
+ * Status name -> GLPI code; "open" -> the search special value "notold" (every status but solved and closed: 1-4
+ * and, on GLPI 11 and 12, 10 "Approval", a ticket waiting for approval before being processed).
+ */
 export const STATUS_CODES: Record<Exclude<TicketStatusFilter, "open">, number> = {
   new: 1,
   assigned: 2,
@@ -44,7 +48,11 @@ export const STATUS_CODES: Record<Exclude<TicketStatusFilter, "open">, number> =
   pending: 4,
   solved: 5,
   closed: 6,
+  approval: 10,
 };
+
+/** The codes of "open": GLPI's notold. 10 (Approval) exists from GLPI 11; on GLPI 10 it simply matches nothing. */
+const OPEN_CODES = [1, 2, 3, 4, 10];
 
 /** Search option of Ticket.status. */
 const STATUS_OPTION = 12;
@@ -62,7 +70,7 @@ export function normalizeStatuses(value: string | readonly string[] | undefined)
 export function statusCodes(statuses: readonly TicketStatusFilter[]): number[] {
   const codes = new Set<number>();
   for (const s of statuses) {
-    if (s === "open") [1, 2, 3, 4].forEach((c) => codes.add(c));
+    if (s === "open") OPEN_CODES.forEach((c) => codes.add(c));
     else codes.add(STATUS_CODES[s]);
   }
   return [...codes].sort((a, b) => a - b);
@@ -71,7 +79,7 @@ export function statusCodes(statuses: readonly TicketStatusFilter[]): number[] {
 /** One search criterion (or an OR group) on Ticket.status. */
 export function statusCriterion(statuses: readonly TicketStatusFilter[]): Record<string, unknown> {
   const codes = statusCodes(statuses);
-  const isOpenSet = codes.length === 4 && codes.every((c, i) => c === i + 1);
+  const isOpenSet = codes.length === OPEN_CODES.length && codes.every((c, i) => c === OPEN_CODES[i]);
   if (isOpenSet) return { field: STATUS_OPTION, searchtype: "equals", value: "notold" };
   if (codes.length === 1) return { field: STATUS_OPTION, searchtype: "equals", value: codes[0] };
   return {

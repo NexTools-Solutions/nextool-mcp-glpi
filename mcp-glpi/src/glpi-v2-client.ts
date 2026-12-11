@@ -697,12 +697,13 @@ export function addTeamMember(
   );
 }
 
+/** GLPI removes a member by type, id and role in the body: there is no /TeamMember/{id} route (it answered 404). */
 export function removeTeamMember(
   cfg: GlpiV2Config, itemtype: ITILItemtype, itemId: number | string,
-  memberId: number | string,
+  member: { type: string; id: number; role: string },
 ) {
   return glpiV2Request<unknown>(
-    cfg, "DELETE", `/Assistance/${itemtype}/${id(itemId)}/TeamMember/${id(memberId)}`,
+    cfg, "DELETE", `/Assistance/${itemtype}/${id(itemId)}/TeamMember`, member,
   );
 }
 
@@ -776,12 +777,27 @@ export async function getMe(cfg: GlpiV2Config): Promise<Record<string, unknown>>
   }
 }
 
+/** v1 / form names the v2 schema calls otherwise; API v2 drops unknown properties without an error. */
+function renamed(data: Record<string, unknown>, map: Record<string, string>): Record<string, unknown> {
+  const out = { ...data };
+  for (const [from, to] of Object.entries(map)) {
+    if (from in out && !(to in out)) out[to] = out[from];
+    if (from in out) delete out[from];
+  }
+  return out;
+}
+
+/** The login is `username` on API v2 (`name` on v1): sent as `name` it was dropped and the user had no login. */
+const USER_V1 = { name: "username" };
+/** The article text is `content` on API v2 (`answer` on v1): sent as `answer` the article was created empty. */
+const KB_V1 = { answer: "content" };
+
 export function createUser(cfg: GlpiV2Config, data: Record<string, unknown>) {
-  return glpiV2Request<unknown>(cfg, "POST", "/Administration/User", data);
+  return glpiV2Request<unknown>(cfg, "POST", "/Administration/User", renamed(data, USER_V1));
 }
 
 export function updateUser(cfg: GlpiV2Config, userId: number | string, data: Record<string, unknown>) {
-  return glpiV2Request<unknown>(cfg, "PATCH", `/Administration/User/${id(userId)}`, data);
+  return glpiV2Request<unknown>(cfg, "PATCH", `/Administration/User/${id(userId)}`, renamed(data, USER_V1));
 }
 
 // ===========================================================================
@@ -829,11 +845,11 @@ export function getKBArticle(cfg: GlpiV2Config, articleId: number | string) {
 }
 
 export function createKBArticle(cfg: GlpiV2Config, data: Record<string, unknown>) {
-  return glpiV2Request<unknown>(cfg, "POST", "/Knowledgebase/Article", data);
+  return glpiV2Request<unknown>(cfg, "POST", "/Knowledgebase/Article", renamed(data, KB_V1));
 }
 
 export function updateKBArticle(cfg: GlpiV2Config, articleId: number | string, data: Record<string, unknown>) {
-  return glpiV2Request<unknown>(cfg, "PATCH", `/Knowledgebase/Article/${id(articleId)}`, data);
+  return glpiV2Request<unknown>(cfg, "PATCH", `/Knowledgebase/Article/${id(articleId)}`, renamed(data, KB_V1));
 }
 
 export function listKBCategories(
@@ -1038,21 +1054,26 @@ export function listRules(
 ) {
   return glpiV2Request<unknown>(
     cfg, "GET",
-    withQs(`/Rule/Collection/${id(collection)}/Rule`, {
+    withQs(`/Rule/Collection/${id(ruleCollection(collection))}/Rule`, {
       filter: p?.filter, start: p?.start, limit: p?.limit, sort: p?.sort,
     }),
   );
 }
 
+/** The API names collections without the Rule prefix ("Ticket"); "RuleTicket", the class name, answered 404. */
+function ruleCollection(name: string): string {
+  return name.trim().replace(/^Rule(?=[A-Z])/, "");
+}
+
 export function getRule(cfg: GlpiV2Config, collection: string, ruleId: number | string) {
   return glpiV2Request<Record<string, unknown>>(
-    cfg, "GET", `/Rule/Collection/${id(collection)}/Rule/${id(ruleId)}`,
+    cfg, "GET", `/Rule/Collection/${id(ruleCollection(collection))}/Rule/${id(ruleId)}`,
   );
 }
 
 export function createRule(cfg: GlpiV2Config, collection: string, data: Record<string, unknown>) {
   return glpiV2Request<unknown>(
-    cfg, "POST", `/Rule/Collection/${id(collection)}/Rule`, data,
+    cfg, "POST", `/Rule/Collection/${id(ruleCollection(collection))}/Rule`, data,
   );
 }
 

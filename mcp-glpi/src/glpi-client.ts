@@ -214,6 +214,13 @@ export async function glpiRequest<T = unknown>(
         );
       }
 
+      // A page that starts past the last item: GLPI answers 400 ERROR_RANGE_EXCEED_TOTAL. For a listing that is an
+      // empty page, not an error (the assistant paging on would otherwise stop with "bad request").
+      if (res.status === 400 && method === "GET" && /ERROR_RANGE_EXCEED_TOTAL/.test(text)) {
+        const total = Number((/:\s*(\d+)/.exec(text) ?? [])[1] ?? 0);
+        return (/^\/search\//i.test(path) ? { totalcount: total, count: 0, data: [] } : []) as T;
+      }
+
       if (!res.ok) {
         // Try to extract a clean error message from GLPI JSON response
         let errorMsg: string;
@@ -221,6 +228,11 @@ export async function glpiRequest<T = unknown>(
           const parsed = JSON.parse(text) as [string, string] | { message?: string };
           if (Array.isArray(parsed)) {
             errorMsg = parsed[1] ?? parsed[0] ?? text;
+            // Keep GLPI's code (ERROR_*): it names the cause (ERROR_FIELD_NOT_FOUND, ERROR_RIGHT_MISSING...) and
+            // is what callers and the hosted service's log match on.
+            if (parsed[0] && parsed[1] && !String(parsed[1]).includes(String(parsed[0]))) {
+              errorMsg = `${parsed[1]} [${parsed[0]}]`;
+            }
           } else {
             errorMsg = parsed.message ?? text;
           }
@@ -347,7 +359,42 @@ export async function updateTicket(config: GlpiConfig, ticketId: number | string
  * becomes criteria[i][criteria][j][field]=4 ... (before 3.4.0 a nested group
  * was sent as "[object Object]" and silently matched nothing).
  */
+const SEARCH_HELP = "glpi_list_search_options lists the option IDs of an itemtype.";
+
+/**
+ * Checks criteria before GLPI sees them: GLPI answers a bare 400 ("Bad formatted criteria", "Invalid field ID")
+ * for a field given by name, a missing searchtype or value, and does not check criteria after a nested group.
+ */
+export function checkCriteria(criteria: unknown, path = "criteria"): void {
+  if (!Array.isArray(criteria)) throw new Error(`${path} must be an array of {field, searchtype, value, link}.`);
+  criteria.forEach((c, i) => {
+    const at = `${path}[${i}]`;
+    if (!c || typeof c !== "object" || Array.isArray(c)) throw new Error(`${at} must be an object {field, searchtype, value, link}.`);
+    const o = c as Record<string, unknown>;
+    if (o.link !== undefined && !/^(AND|OR)( NOT)?$/i.test(String(o.link))) {
+      throw new Error(`${at}.link must be AND, OR, AND NOT or OR NOT.`);
+    }
+    if (Array.isArray(o.criteria)) {
+      checkCriteria(o.criteria, `${at}.criteria`);
+      return;
+    }
+    const field = typeof o.field === "string" ? o.field.trim() : o.field;
+    if (!(typeof field === "number" && Number.isInteger(field)) && !(typeof field === "string" && /^(\d+|view|all)$/.test(field))) {
+      throw new Error(
+        `${at}.field must be the numeric search option ID (e.g. 12 for a ticket's status), not ${JSON.stringify(o.field)}. ${SEARCH_HELP}`,
+      );
+    }
+    if (typeof o.searchtype !== "string" || !o.searchtype.trim()) {
+      throw new Error(`${at}.searchtype is required: contains, equals, notequals, lessthan, morethan, under or notunder.`);
+    }
+    if (o.value === undefined || o.value === null) {
+      throw new Error(`${at}.value is required (use "" with contains to match anything, or "NULL" with contains for empty).`);
+    }
+  });
+}
+
 export function appendCriteria(q: URLSearchParams, prefix: string, criteria: Record<string, unknown>[]): void {
+  if (prefix === "criteria") checkCriteria(criteria);
   criteria.forEach((c, i) => {
     for (const [k, v] of Object.entries(c)) {
       // An undefined entry (a `link` omitted on the first criterion) must be
@@ -519,12 +566,15 @@ export async function listTimelineParts(
     fetchPart("followup", "ITILFollowup"),
     fetchPart("task", TASK_ITEMTYPE[itemtype]),
     fetchPart("solution", "ITILSolution"),
-    itemtype === "Ticket" ? fetchPart("validation", "TicketValidation") : Promise.resolve([]),
+    // Tickets and changes have approvals (TicketValidation, ChangeValidation); problems have none.
+    itemtype === "Ticket" || itemtype === "Change"
+      ? fetchPart("validation", `${itemtype}Validation`)
+      : Promise.resolve([]),
   ]);
 
   // Every part refused: GLPI answers the same for an item that does not exist. Reading the item itself tells the two
   // apart (its 404 / 403 is the error the assistant must see).
-  if (omitted.length === (itemtype === "Ticket" ? 4 : 3)) {
+  if (omitted.length === (itemtype === "Ticket" || itemtype === "Change" ? 4 : 3)) {
     await glpiRequest<unknown>(config, "GET", `/${id(itemtype)}/${id(itemId)}`);
   }
 
@@ -735,19 +785,38 @@ export async function deleteKnowbaseItem(config: GlpiConfig, knowbaseId: number 
 // KnowbaseItemCategory
 // ---------------------------------------------------------------------------
 
+/**
+ * GLPI 12 removed knowledge base categories (KnowbaseItemCategory, its table dropped by the 11 -> 12 migration):
+ * an article is filed under parent articles instead. The REST API then answers 400
+ * ERROR_RESOURCE_NOT_FOUND_NOR_COMMONDBTM, which is turned into a message saying so.
+ */
+export const KB_CATEGORIES_GONE =
+  "This GLPI has no knowledge base categories: GLPI 12 replaced them with parent articles (an article is filed " +
+  "under other articles). List articles with glpi_list_knowbase_items; on GLPI 12 an article's parents are set " +
+  "with _parents (array of article IDs) on glpi_create_knowbase_item / glpi_update_knowbase_item.";
+
+async function kbCategoryRequest<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof Error && /ERROR_RESOURCE_NOT_FOUND_NOR_COMMONDBTM/.test(e.message)) throw new Error(KB_CATEGORIES_GONE);
+    throw e;
+  }
+}
+
 /** List knowledge base categories */
 export async function listKnowbaseCategories(config: GlpiConfig, params?: { range?: string }) {
-  return glpiRequest<unknown>(config, "GET", withQs("/KnowbaseItemCategory", { range: params?.range }));
+  return kbCategoryRequest(() => glpiRequest<unknown>(config, "GET", withQs("/KnowbaseItemCategory", { range: params?.range })));
 }
 
 /** Get a knowledge base category by ID */
 export async function getKnowbaseCategory(config: GlpiConfig, categoryId: number | string) {
-  return glpiRequest<Record<string, unknown>>(config, "GET", `/KnowbaseItemCategory/${id(categoryId)}`);
+  return kbCategoryRequest(() => glpiRequest<Record<string, unknown>>(config, "GET", `/KnowbaseItemCategory/${id(categoryId)}`));
 }
 
 /** Create a knowledge base category */
 export async function createKnowbaseCategory(config: GlpiConfig, input: Record<string, unknown>) {
-  return glpiRequest<unknown>(config, "POST", "/KnowbaseItemCategory", { input });
+  return kbCategoryRequest(() => glpiRequest<unknown>(config, "POST", "/KnowbaseItemCategory", { input }));
 }
 
 /** Update a knowledge base category */
@@ -756,12 +825,12 @@ export async function updateKnowbaseCategory(
   categoryId: number | string,
   input: Record<string, unknown>,
 ) {
-  return glpiRequest<unknown>(config, "PUT", `/KnowbaseItemCategory/${id(categoryId)}`, { input });
+  return kbCategoryRequest(() => glpiRequest<unknown>(config, "PUT", `/KnowbaseItemCategory/${id(categoryId)}`, { input }));
 }
 
 /** Delete a knowledge base category */
 export async function deleteKnowbaseCategory(config: GlpiConfig, categoryId: number | string) {
-  return glpiRequest<unknown>(config, "DELETE", `/KnowbaseItemCategory/${id(categoryId)}`);
+  return kbCategoryRequest(() => glpiRequest<unknown>(config, "DELETE", `/KnowbaseItemCategory/${id(categoryId)}`));
 }
 
 // ---------------------------------------------------------------------------
@@ -842,13 +911,20 @@ export async function listRuleCriteria(
   config: GlpiConfig,
   params?: { range?: string; expand_dropdowns?: boolean; rules_id?: number | string },
 ) {
+  // With rules_id GLPI filters (searchText on the foreign key): filtering a first page here missed every rule
+  // whose rows fell outside it.
+  const ruleId = params?.rules_id;
+  const filtered = ruleId !== undefined && ruleId !== null;
   const raw = await glpiRequest<unknown[]>(
     config, "GET",
-    withQs("/RuleCriteria", { range: params?.range ?? "0-999", expand_dropdowns: params?.expand_dropdowns }),
+    withQs("/RuleCriteria", {
+      range: params?.range ?? "0-999",
+      expand_dropdowns: params?.expand_dropdowns,
+      ...(filtered ? { "searchText[rules_id]": `^${Number(ruleId)}$` } : {}),
+    }),
   );
   const list = Array.isArray(raw) ? raw : [];
-  const ruleId = params?.rules_id;
-  if (ruleId === undefined || ruleId === null) return list;
+  if (!filtered) return list;
   const numId = Number(ruleId);
   return list.filter((item) => Number((item as Record<string, unknown>)?.rules_id) === numId);
 }
@@ -858,13 +934,20 @@ export async function listRuleAction(
   config: GlpiConfig,
   params?: { range?: string; expand_dropdowns?: boolean; rules_id?: number | string },
 ) {
+  // With rules_id GLPI filters (searchText on the foreign key): filtering a first page here missed every rule
+  // whose rows fell outside it.
+  const ruleId = params?.rules_id;
+  const filtered = ruleId !== undefined && ruleId !== null;
   const raw = await glpiRequest<unknown[]>(
     config, "GET",
-    withQs("/RuleAction", { range: params?.range ?? "0-999", expand_dropdowns: params?.expand_dropdowns }),
+    withQs("/RuleAction", {
+      range: params?.range ?? "0-999",
+      expand_dropdowns: params?.expand_dropdowns,
+      ...(filtered ? { "searchText[rules_id]": `^${Number(ruleId)}$` } : {}),
+    }),
   );
   const list = Array.isArray(raw) ? raw : [];
-  const ruleId = params?.rules_id;
-  if (ruleId === undefined || ruleId === null) return list;
+  if (!filtered) return list;
   const numId = Number(ruleId);
   return list.filter((item) => Number((item as Record<string, unknown>)?.rules_id) === numId);
 }
@@ -1192,14 +1275,28 @@ export async function updateUser(config: GlpiConfig, userId: number | string, in
  * test instance), so the listing is narrowed to sub_type RuleTicket.
  */
 export async function listRules(config: GlpiConfig, params?: { range?: string; expand_dropdowns?: boolean }) {
-  return glpiRequest<unknown[]>(
-    config, "GET",
-    withQs("/RuleTicket", {
-      range: params?.range,
-      expand_dropdowns: params?.expand_dropdowns,
-      "searchText[sub_type]": "^RuleTicket$",
-    }),
-  );
+  try {
+    return await glpiRequest<unknown[]>(
+      config, "GET",
+      withQs("/RuleTicket", {
+        range: params?.range,
+        expand_dropdowns: params?.expand_dropdowns,
+        "searchText[sub_type]": "^RuleTicket$",
+      }),
+    );
+  } catch (e) {
+    // GLPI 10 cannot list /RuleTicket at all (400 on the sub_type filter, 500 without it); /Rule filtered on the
+    // sub_type gives the same rows there.
+    if (!(e instanceof GlpiHttpError) || (e.status !== 400 && e.status < 500)) throw e;
+    return glpiRequest<unknown[]>(
+      config, "GET",
+      withQs("/Rule", {
+        range: params?.range,
+        expand_dropdowns: params?.expand_dropdowns,
+        "searchText[sub_type]": "^RuleTicket$",
+      }),
+    );
+  }
 }
 
 /** Create a ticket rule */

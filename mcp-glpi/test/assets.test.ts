@@ -124,8 +124,8 @@ describe("summarizeSection", () => {
 });
 
 describe("ticket status map", () => {
-  it("covers the six GLPI statuses", () => {
-    assert.equal(Object.keys(TICKET_STATUS).length, 6);
+  it("covers the GLPI statuses (1-6 and 10 Approval)", () => {
+    assert.equal(Object.keys(TICKET_STATUS).length, 7);
     assert.equal(TICKET_STATUS[1], "New");
     assert.equal(TICKET_STATUS[6], "Closed");
   });
