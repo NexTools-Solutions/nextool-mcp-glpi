@@ -5,6 +5,15 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-12
+
+### Added
+- People and links of tickets, changes and problems (`glpi_list/add/delete_itil_actor`, `glpi_list/add/delete_itil_link`);
+  my groups' ticket queue; status filter on changes and problems; text search and order on knowledge base,
+  documents, locations, groups and users; `glpi_change_active_profile`; file upload (`glpi_add_document`) and the
+  documents of an item; more asset types. API v2: totals on listings, entity contact fields, due date and SLA under
+  their v1 names. See mcp-glpi/CHANGELOG.md.
+
 ## [3.12.0] - 2026-12-11
 
 ### Fixed

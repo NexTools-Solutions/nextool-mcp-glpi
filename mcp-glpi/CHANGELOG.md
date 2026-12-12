@@ -4,6 +4,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-12
+
+### Added
+- People and links of tickets, changes and problems (API v1): `glpi_list_itil_actors`, `glpi_add_itil_actor`,
+  `glpi_delete_itil_actor` (users, groups and suppliers as requester, assigned or observer; only tickets had them) and
+  `glpi_list_itil_links`, `glpi_add_itil_link`, `glpi_delete_itil_link` (ticket to problem or change, change to
+  problem, two tickets as linked / duplicate / child / parent, two changes or two problems on GLPI 11+). A v2-only
+  connection lists the people through the team and says links are not reachable there.
+- `glpi_list_my_tickets`: the connected user's groups (`assigned_group`: my team's queue, `requester_group`,
+  `observer_group`).
+- `glpi_list_changes` / `glpi_list_problems`: `status` ("open" or codes), with the total.
+- Text search and order (`search`, `sort`, `order`) on `glpi_list_knowbase_items`, `glpi_list_documents`,
+  `glpi_list_locations`, `glpi_list_groups` and `glpi_list_users`.
+- `glpi_change_active_profile` (a 403 may only mean another of the user's profiles should be active);
+  `glpi_get_my_entities` takes `is_recursive`.
+- `glpi_add_document`: uploads a file (base64, up to 10 MB) as a document, optionally attached to an item;
+  `glpi_list_document_items` lists the documents of one item (`itemtype` + `items_id`).
+- More asset types on the per-type API v1 tools: SoftwareLicense, Certificate, Appliance, Line, Cluster, PDU,
+  PassiveDCEquipment, Cable, Unmanaged, DatabaseInstance.
+- API v2: listings carry GLPI's `total` (from Content-Range); entities take address, contact and notification
+  e-mails; ITIL writes convert `time_to_resolve`, `slas_id_*` / `olas_id_*`, `solvedate`, `closedate` and
+  `externalid`; a task template set to "use the current user" assigns whoever adds the task; a v2-only connection
+  lists and reads followup templates.
+
 ## [3.12.0] - 2026-12-11
 
 Review of every tool against GLPI 10, 11 and 12 and the hosted service's failures.

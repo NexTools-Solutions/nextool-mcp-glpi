@@ -29,7 +29,7 @@ import { registerV1Tools } from "./tools-v1.js";
 import { registerV2Tools } from "./tools-v2.js";
 import { v1CompatToolNames } from "./tools-v1-compat.js";
 
-export const SERVER_VERSION = "3.12.0";
+export const SERVER_VERSION = "3.13.0";
 
 export interface CreatedServer {
   server: McpServer;

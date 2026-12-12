@@ -7,6 +7,7 @@ import {
   makeWrap,
 } from "@nextoolsolutions/mcp-glpi-core";
 import type { GlpiV2Config, ITILItemtype } from "./glpi-v2-client.js";
+import type { FetchImpl } from "@nextoolsolutions/mcp-glpi-core";
 import { itemIdSchema } from "./ids.js";
 import { TICKET_STATUS_FILTERS, normalizeStatuses, statusCodes } from "./ticket-lists.js";
 import { statusKind, v2Labels, withV2Labels, type LabelKind } from "./labels.js";
@@ -83,7 +84,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
   // (see itil-input.ts: the v2 API drops unknown properties without an error)
   // ---------------------------------------------------------------------------
 
-  const ITIL_FIELDS = "Fields use the v2 names: name, content, type (1=Incident, 2=Request), urgency, impact, priority, category (ITIL category ID), location (location ID), entity (entity ID), request_type. The v1 names itilcategories_id, locations_id, entities_id and requesttypes_id are accepted and converted. People: _users_id_requester, _users_id_assign, _users_id_observer, _groups_id_assign, _groups_id_observer (one ID or a list), added through the team after the write; any that GLPI refused are listed in actors_not_set.";
+  const ITIL_FIELDS = "Fields use the v2 names: name, content, type (1=Incident, 2=Request), urgency, impact, priority, category (ITIL category ID), location (location ID), entity (entity ID), request_type, status (code, e.g. 4 = pending), resolution_date (due date, YYYY-MM-DD HH:MM:SS), sla_ttr / sla_tto (SLA IDs). The v1 names itilcategories_id, locations_id, entities_id, requesttypes_id, time_to_resolve, slas_id_ttr / slas_id_tto, solvedate and closedate are accepted and converted. type and request_type exist on tickets only. People: _users_id_requester, _users_id_assign, _users_id_observer, _groups_id_assign, _groups_id_observer (one ID or a list), added through the team after the write; any that GLPI refused are listed in actors_not_set.";
   const ITIL_CREATE = { Ticket: createTicket, Change: createChange, Problem: createProblem } as const;
   const ITIL_UPDATE = { Ticket: updateTicket, Change: updateChange, Problem: updateProblem } as const;
 
@@ -161,6 +162,24 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     return Array.isArray(result) ? out : out[0];
   }
 
+  /**
+   * A listing with GLPI's total: the API sends it in the Content-Range header of the page
+   * (`<from>-<to>/<total>`), which was dropped. Read from the same request; rows unchanged, `total` added.
+   */
+  async function paged(call: (cfg: GlpiV2Config) => Promise<unknown>): Promise<unknown> {
+    let range: string | null = null;
+    const inner: FetchImpl = config.fetchImpl ?? ((u, i) => globalThis.fetch(u, i));
+    const capturing: FetchImpl = async (url, init) => {
+      const res = await inner(url, init);
+      const cr = res.headers?.get?.("content-range");
+      if (cr) range = cr;
+      return res;
+    };
+    const rows = await call({ ...config, fetchImpl: capturing });
+    const m = /\/(\d+)\s*$/.exec(range ?? "");
+    return Array.isArray(rows) ? { data: rows, ...(m ? { total: Number(m[1]) } : {}) } : rows;
+  }
+
   /** RSQL on status.id for the status names; the caller's filter is kept and ANDed. */
   function withStatusFilter(filter: string | undefined, status: string | readonly string[] | undefined): string | undefined {
     const statuses = normalizeStatuses(status);
@@ -183,7 +202,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await listEntities(config, p))),
+    wrap(async (p) => jsonResult(await paged((c) => listEntities(c, p)))),
   );
 
   server.registerTool(
@@ -203,7 +222,10 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       title: "Create entity",
       description: "Create a new entity. Fields: name (required), comment, entities_id (parent).",
       inputSchema: z.object({
-        input: z.record(z.unknown()).describe('Entity data (e.g. { "name": "My Entity", "entities_id": 0 })'),
+        input: z.record(z.unknown()).describe(
+          'Entity data (e.g. { "name": "My Entity", "entities_id": 0 }); also address, postcode, city, state, country, ' +
+            "phone, fax, email, website, registration_number, admin_email and the other notification e-mails",
+        ),
       }),
       outputSchema: z.object({}).passthrough(),
     },
@@ -269,7 +291,9 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     },
     wrap(async ({ status, ...p }) =>
       jsonResult(
-        await labelItil("Ticket", await listTickets(config, { ...p, sort: p.sort ?? RECENT_FIRST, filter: withStatusFilter(p.filter, status) })),
+        await paged(async (c) =>
+          labelItil("Ticket", await listTickets(c, { ...p, sort: p.sort ?? RECENT_FIRST, filter: withStatusFilter(p.filter, status) })),
+        ),
       ),
     ),
   );
@@ -348,7 +372,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: itilListSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await labelItil("Change", await listChanges(config, { ...p, sort: p.sort ?? RECENT_FIRST })))),
+    wrap(async (p) => jsonResult(await paged(async (c) => labelItil("Change", await listChanges(c, { ...p, sort: p.sort ?? RECENT_FIRST }))))),
   );
 
   server.registerTool(
@@ -403,7 +427,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: itilListSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await labelItil("Problem", await listProblems(config, { ...p, sort: p.sort ?? RECENT_FIRST })))),
+    wrap(async (p) => jsonResult(await paged(async (c) => labelItil("Problem", await listProblems(c, { ...p, sort: p.sort ?? RECENT_FIRST }))))),
   );
 
   server.registerTool(
@@ -680,7 +704,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await listUsers(config, p))),
+    wrap(async (p) => jsonResult(await paged((c) => listUsers(c, p)))),
   );
 
   server.registerTool(
@@ -744,7 +768,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await listGroups(config, p))),
+    wrap(async (p) => jsonResult(await paged((c) => listGroups(c, p)))),
   );
 
   server.registerTool(
@@ -783,7 +807,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await listKBArticles(config, p))),
+    wrap(async (p) => jsonResult(await paged((c) => listKBArticles(c, p)))),
   );
 
   server.registerTool(
@@ -834,7 +858,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await catalogueRead("kbcategory", () => listKBCategories(config, p)))),
+    wrap(async (p) => jsonResult(await paged((c) => catalogueRead("kbcategory", () => listKBCategories(c, p))))),
   );
 
   server.registerTool(
@@ -860,7 +884,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await catalogueRead("itilcategory", () => listITILCategories(config, p)))),
+    wrap(async (p) => jsonResult(await paged((c) => catalogueRead("itilcategory", () => listITILCategories(c, p))))),
   );
 
   server.registerTool(
@@ -882,7 +906,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await catalogueRead("location", () => listLocations(config, p)))),
+    wrap(async (p) => jsonResult(await paged((c) => catalogueRead("location", () => listLocations(c, p))))),
   );
 
   server.registerTool(
@@ -893,7 +917,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await catalogueRead("requesttype", () => listRequestTypes(config, p)))),
+    wrap(async (p) => jsonResult(await paged((c) => catalogueRead("requesttype", () => listRequestTypes(c, p))))),
   );
 
   server.registerTool(
@@ -906,7 +930,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await solutionCatalogue("types", () => listSolutionTypes(config, p)))),
+    wrap(async (p) => jsonResult(await paged((c) => solutionCatalogue("types", () => listSolutionTypes(c, p))))),
   );
 
   server.registerTool(
@@ -919,7 +943,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await solutionCatalogue("templates", () => listSolutionTemplates(config, p)))),
+    wrap(async (p) => jsonResult(await paged((c) => solutionCatalogue("templates", () => listSolutionTemplates(c, p))))),
   );
 
   // ===========================================================================
@@ -944,7 +968,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema.extend({ asset_type: assetTypeV2 }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ asset_type, ...p }) => jsonResult(await listAssetsV2(config, asset_type, p))),
+    wrap(async ({ asset_type, ...p }) => jsonResult(await paged((c) => listAssetsV2(c, asset_type, p)))),
   );
 
   server.registerTool(
@@ -1098,7 +1122,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       inputSchema: listParamsSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await listDocuments(config, p))),
+    wrap(async (p) => jsonResult(await paged((c) => listDocuments(c, p)))),
   );
 
   server.registerTool(
@@ -1188,7 +1212,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async ({ collection, filter, start, limit, sort }) =>
-      jsonResult(await listRules(config, collection, { filter, start, limit, sort })),
+      jsonResult(await paged((c) => listRules(c, collection, { filter, start, limit, sort }))),
     ),
   );
 

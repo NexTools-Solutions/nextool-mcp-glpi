@@ -2,6 +2,9 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { catalogueRead } from "./catalogue.js";
 import {
+  addItilActor, deleteItilActor, deleteItilLink, LINK_CLASS_NAMES, linkItilItems, listItilActors, listItilLinks,
+} from "./itil-relations.js";
+import {
   jsonResult,
   makeWrap,
 } from "@nextoolsolutions/mcp-glpi-core";
@@ -22,6 +25,7 @@ import {
 import { sessionLabels } from "./labels.js";
 import {
   MY_TICKET_ROLES,
+  listItilByStatus,
   TICKET_SORT_FIELDS,
   TICKET_STATUS_FILTERS,
   listMyTickets,
@@ -59,6 +63,7 @@ import {
   createDocument,
   deleteDocument,
   listDocumentItems,
+  uploadDocument,
   getDocumentItem,
   createDocumentItem,
   deleteDocumentItem,
@@ -137,6 +142,7 @@ import {
   // Phase 3 — Session info (+2)
   getMyEntities,
   getMyProfiles,
+  changeActiveProfile,
   // Phase 3 — Locations (+2)
   listLocations,
   listTimelineParts,
@@ -144,6 +150,7 @@ import {
 } from "./glpi-client.js";
 import {
   ASSET_TYPES,
+  ALL_ASSET_TYPES,
   DETAIL_SECTIONS,
   countItems,
   createAsset,
@@ -243,6 +250,17 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     .optional()
     .describe("Sort column (default date_mod = last update)");
   const orderSchema = z.enum(["asc", "desc"]).optional().describe("Sort direction (default desc = most recent first)");
+  /** Text search and order on the plain listings (KB, documents, locations, groups, users). */
+  const listFilterSchema = (field: string) => ({
+    search: z.string().optional().describe(`Only items whose ${field} contains this text`),
+    sort: z.enum(["name", "id", "date_mod"]).optional().describe("Sort column (default id)"),
+    order: z.enum(["asc", "desc"]).optional().describe("Sort direction (default asc)"),
+  });
+  const listFilter = (p: { search?: string; sort?: string; order?: "asc" | "desc" }) => ({
+    search: p.search?.trim() || undefined,
+    sort: p.sort,
+    order: p.order === "desc" ? ("DESC" as const) : p.order === "asc" ? ("ASC" as const) : undefined,
+  });
   /** Sort columns of changes and problems (getAllItems column names). */
   const itilSortSchema = z
     .enum(["date_mod", "date", "id", "priority", "status", "name"])
@@ -299,7 +317,10 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
         role: z
           .enum(MY_TICKET_ROLES)
           .optional()
-          .describe("Which link to the user: requester, assigned (technician), observer, or any (default)"),
+          .describe(
+            "Which link to the user: requester, assigned (technician), observer, any (default); or the connected " +
+              "user's groups: assigned_group (my team's queue), requester_group, observer_group",
+          ),
         status: statusSchema.describe(
           "Statuses to include (default open = not solved nor closed): new, assigned (= processing), planned, " +
             "pending, solved, closed, approval (GLPI 11+), open. One name or a list.",
@@ -387,10 +408,26 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
       description:
         "List change management items, most recently updated first by default, with status_name and " +
         "priority_name (in the GLPI user's language) and category_name.",
-      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema, sort: itilSortSchema, order: orderSchema }),
+      inputSchema: z.object({
+        range: rangeSchema,
+        expand_dropdowns: expandSchema,
+        sort: itilSortSchema,
+        order: orderSchema,
+        status: z
+          .string()
+          .optional()
+          .describe(
+            'Only these statuses: "open" (not solved nor closed) or status codes separated by commas (resource ' +
+              "glpi://code-maps lists them). With status the answer also has total.",
+          ),
+      }),
       outputSchema: outData(),
     },
-    wrap(async ({ range, expand_dropdowns, sort, order }) => {
+    wrap(async ({ range, expand_dropdowns, sort, order, status }) => {
+      if (status) {
+        const { rows, total } = await listItilByStatus(config, "Change", { status, range, sort, order });
+        return jsonResult({ data: await nameItilRows(config, rows, "Change", []), total });
+      }
       const result = await listChanges(config, {
         range,
         expand_dropdowns,
@@ -465,10 +502,26 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
       description:
         "List problem management items, most recently updated first by default, with status_name and " +
         "priority_name (in the GLPI user's language) and category_name.",
-      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema, sort: itilSortSchema, order: orderSchema }),
+      inputSchema: z.object({
+        range: rangeSchema,
+        expand_dropdowns: expandSchema,
+        sort: itilSortSchema,
+        order: orderSchema,
+        status: z
+          .string()
+          .optional()
+          .describe(
+            'Only these statuses: "open" (not solved nor closed) or status codes separated by commas (resource ' +
+              "glpi://code-maps lists them). With status the answer also has total.",
+          ),
+      }),
       outputSchema: outData(),
     },
-    wrap(async ({ range, expand_dropdowns, sort, order }) => {
+    wrap(async ({ range, expand_dropdowns, sort, order, status }) => {
+      if (status) {
+        const { rows, total } = await listItilByStatus(config, "Problem", { status, range, sort, order });
+        return jsonResult({ data: await nameItilRows(config, rows, "Problem", []), total });
+      }
       const result = await listProblems(config, {
         range,
         expand_dropdowns,
@@ -811,11 +864,11 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     {
       title: "List users",
       description: "List all users with optional pagination and dropdown expansion.",
-      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema }),
+      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema, ...listFilterSchema("login") }),
       outputSchema: outData(),
     },
-    wrap(async ({ range, expand_dropdowns }) => {
-      const result = await listUsers(config, { range, expand_dropdowns });
+    wrap(async ({ range, expand_dropdowns, ...f }) => {
+      const result = await listUsers(config, { range, expand_dropdowns, ...listFilter(f) });
       return jsonResult({ data: Array.isArray(result) ? result : [] });
     }),
   );
@@ -851,10 +904,10 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     {
       title: "List documents",
       description: "List documents with optional pagination.",
-      inputSchema: z.object({ range: rangeSchema }),
+      inputSchema: z.object({ range: rangeSchema, ...listFilterSchema("name") }),
       outputSchema: outData(),
     },
-    wrap(async ({ range }) => jsonResult({ data: (await listDocuments(config, { range })) ?? [] })),
+    wrap(async ({ range, ...f }) => jsonResult({ data: (await listDocuments(config, { range, ...listFilter(f) })) ?? [] })),
   );
 
   server.registerTool(
@@ -872,11 +925,43 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     "glpi_create_document",
     {
       title: "Create document",
-      description: "Create a document (metadata). Fields: name, entities_id, comment, etc.",
+      description:
+        "Create a document record only (metadata, no file): name, entities_id, comment, link. To upload a file use " +
+        "glpi_add_document.",
       inputSchema: z.object({ input: z.record(z.unknown()).describe("Document fields") }),
       outputSchema: outData(),
     },
     wrap(async ({ input }) => jsonResult({ data: await createDocument(config, input as Record<string, unknown>) })),
+  );
+
+  server.registerTool(
+    "glpi_add_document",
+    {
+      title: "Upload a file as a document",
+      description:
+        "Upload a file to GLPI as a document, optionally attached to an item (e.g. a ticket: itemtype Ticket, " +
+        "items_id). The file goes inline as base64 (content_base64), up to 10 MB. glpi_create_document only " +
+        "writes the document record, without a file.",
+      inputSchema: z.object({
+        filename: z.string().describe("File name with its extension, e.g. screenshot.png"),
+        content_base64: z.string().describe("File content, base64-encoded"),
+        mime_type: z.string().optional().describe("MIME type, e.g. image/png (default application/octet-stream)"),
+        name: z.string().optional().describe("Document name in GLPI (default: the file name)"),
+        comment: z.string().optional().describe("Comment on the document"),
+        itemtype: z.string().optional().describe("Attach to this item type, e.g. Ticket, Change, Problem, Computer (with items_id)"),
+        items_id: idSchema().optional().describe("ID of the item to attach to (with itemtype)"),
+        entities_id: z.number().int().min(0).optional().describe("Entity of the document (default: the active one)"),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async (p) =>
+      jsonResult({
+        data: await uploadDocument(config, {
+          filename: p.filename, contentBase64: p.content_base64, mimeType: p.mime_type, name: p.name, comment: p.comment,
+          itemtype: p.itemtype, items_id: p.items_id, entities_id: p.entities_id,
+        }),
+      }),
+    ),
   );
 
   server.registerTool(
@@ -898,11 +983,19 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     "glpi_list_document_items",
     {
       title: "List document-item links",
-      description: "List links between documents and other items.",
-      inputSchema: z.object({ range: rangeSchema }),
+      description:
+        "List links between documents and items. With itemtype and items_id: the documents attached to that item " +
+        "(e.g. the attachments of a ticket); open one with glpi_get_document.",
+      inputSchema: z.object({
+        range: rangeSchema,
+        itemtype: z.string().optional().describe("Only the documents of this item type, e.g. Ticket (with items_id)"),
+        items_id: idSchema().optional().describe("ID of that item (with itemtype)"),
+      }),
       outputSchema: outData(),
     },
-    wrap(async ({ range }) => jsonResult({ data: (await listDocumentItems(config, { range })) ?? [] })),
+    wrap(async ({ range, itemtype, items_id }) =>
+      jsonResult({ data: (await listDocumentItems(config, { range, itemtype, items_id })) ?? [] }),
+    ),
   );
 
   server.registerTool(
@@ -953,10 +1046,10 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     {
       title: "List knowledge base items",
       description: "List knowledge base articles with optional pagination.",
-      inputSchema: z.object({ range: rangeSchema }),
+      inputSchema: z.object({ range: rangeSchema, ...listFilterSchema("title") }),
       outputSchema: outData(),
     },
-    wrap(async ({ range }) => jsonResult({ data: (await listKnowbaseItems(config, { range })) ?? [] })),
+    wrap(async ({ range, ...f }) => jsonResult({ data: (await listKnowbaseItems(config, { range, ...listFilter(f) })) ?? [] })),
   );
 
   server.registerTool(
@@ -1487,6 +1580,126 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
   );
 
   // ===========================================================================
+  // People and links of tickets, changes and problems (6 tools)
+  // ===========================================================================
+
+  const itilTypeSchema = z.enum(["Ticket", "Change", "Problem"]).describe("ITIL item type");
+  const actorKindSchema = z.enum(["user", "group", "supplier"]).describe("Kind of actor");
+
+  server.registerTool(
+    "glpi_list_itil_actors",
+    {
+      title: "List people of a ticket, change or problem",
+      description:
+        "List the users, groups and suppliers of a ticket, change or problem with their role (requester, " +
+        "assigned, observer) and name (name); link_id identifies each link (to remove it).",
+      inputSchema: z.object({ itemtype: itilTypeSchema, itemId: idSchema() }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ itemtype, itemId }) => {
+      const rows = await listItilActors(config, itemtype, itemId);
+      const named = await addNames(config, rows, (r) => [
+        { field: "id", itemtype: r.actor === "user" ? "User" : r.actor === "group" ? "Group" : "Supplier", as: "name" },
+      ]);
+      return jsonResult({ data: named });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_add_itil_actor",
+    {
+      title: "Add a person to a ticket, change or problem",
+      description:
+        "Add a user, group or supplier to a ticket, change or problem as requester, assigned or observer (a " +
+        "supplier can only be assigned). E.g. assign change 12 to group 3: itemtype Change, itemId 12, actor " +
+        "group, actorId 3, role assigned.",
+      inputSchema: z.object({
+        itemtype: itilTypeSchema,
+        itemId: idSchema(),
+        actor: actorKindSchema,
+        actorId: idSchema().describe("ID of the user, group or supplier"),
+        role: z.enum(["requester", "assigned", "observer"]).describe("Role on the item"),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ itemtype, itemId, actor, actorId, role }) =>
+      jsonResult({ data: await addItilActor(config, itemtype, itemId, actor, actorId, role) }),
+    ),
+  );
+
+  server.registerTool(
+    "glpi_delete_itil_actor",
+    {
+      title: "Remove a person from a ticket, change or problem",
+      description: "Remove a user, group or supplier link from a ticket, change or problem by its link_id (glpi_list_itil_actors).",
+      inputSchema: z.object({
+        itemtype: itilTypeSchema,
+        actor: actorKindSchema,
+        linkId: idSchema().describe("link_id from glpi_list_itil_actors"),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ itemtype, actor, linkId }) => jsonResult({ data: await deleteItilActor(config, itemtype, actor, linkId) })),
+  );
+
+  server.registerTool(
+    "glpi_list_itil_links",
+    {
+      title: "List links of a ticket, change or problem",
+      description:
+        "List the tickets, changes and problems linked to an item, with the relation between two items of the " +
+        "same type (linked, duplicates, child_of, parent_of, read from this item); link_itemtype and link_id " +
+        "identify each link (to remove it).",
+      inputSchema: z.object({ itemtype: itilTypeSchema, itemId: idSchema() }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ itemtype, itemId }) => {
+      const { links, not_on_this_glpi } = await listItilLinks(config, itemtype, itemId);
+      const named = await addNames(config, links, (r) => [{ field: "id", itemtype: String(r.itemtype), as: "name" }]);
+      return jsonResult({ data: named, ...(not_on_this_glpi ? { note: `Not on this GLPI (needs GLPI 11+): ${not_on_this_glpi.join(", ")}` } : {}) });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_add_itil_link",
+    {
+      title: "Link a ticket, change or problem to another",
+      description:
+        "Link two items: a ticket to a problem or change (\"this incident is caused by problem 12\"), a change to a " +
+        "problem, or two tickets (relation: linked, duplicates, child_of, parent_of, read from the first item; " +
+        "two changes or two problems need GLPI 11+).",
+      inputSchema: z.object({
+        itemtype: itilTypeSchema,
+        itemId: idSchema(),
+        other_itemtype: itilTypeSchema.describe("Type of the item to link to"),
+        other_id: idSchema().describe("ID of the item to link to"),
+        relation: z
+          .enum(["linked", "duplicates", "child_of", "parent_of"])
+          .optional()
+          .describe("Only between two items of the same type (default linked): itemId <relation> other_id"),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ itemtype, itemId, other_itemtype, other_id, relation }) =>
+      jsonResult({ data: await linkItilItems(config, itemtype, itemId, other_itemtype, other_id, relation) }),
+    ),
+  );
+
+  server.registerTool(
+    "glpi_delete_itil_link",
+    {
+      title: "Remove a link between ITIL items",
+      description: "Remove a link between a ticket, change or problem and another item, by the link_itemtype and link_id of glpi_list_itil_links.",
+      inputSchema: z.object({
+        link_itemtype: z.enum(LINK_CLASS_NAMES).describe("link_itemtype from glpi_list_itil_links (e.g. Problem_Ticket)"),
+        linkId: idSchema().describe("link_id from glpi_list_itil_links"),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ link_itemtype, linkId }) => jsonResult({ data: await deleteItilLink(config, link_itemtype, linkId) })),
+  );
+
+  // ===========================================================================
   // PHASE 2 — ITIL Tasks (4 tools)
   // ===========================================================================
 
@@ -1613,11 +1826,11 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     {
       title: "List groups",
       description: "List GLPI groups with optional pagination.",
-      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema }),
+      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema, ...listFilterSchema("full name") }),
       outputSchema: outData(),
     },
-    wrap(async ({ range, expand_dropdowns }) => {
-      const result = await listGroups(config, { range, expand_dropdowns });
+    wrap(async ({ range, expand_dropdowns, ...f }) => {
+      const result = await listGroups(config, { range, expand_dropdowns, ...listFilter(f) });
       return jsonResult({ data: Array.isArray(result) ? result : [] });
     }),
   );
@@ -1724,10 +1937,26 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     {
       title: "Get my entities",
       description: "Get the list of entities available to the current user.",
-      inputSchema: z.object({}),
+      inputSchema: z.object({
+        is_recursive: z.boolean().optional().describe("Also list the sub-entities of each entity (default false)"),
+      }),
       outputSchema: outData(),
     },
-    wrap(async () => jsonResult({ data: (await getMyEntities(config)) ?? [] })),
+    wrap(async ({ is_recursive }) => jsonResult({ data: (await getMyEntities(config, is_recursive)) ?? [] })),
+  );
+
+  server.registerTool(
+    "glpi_change_active_profile",
+    {
+      title: "Change active profile",
+      description:
+        "Switch the session to another of the user's profiles (glpi_get_my_profiles lists them, with the active " +
+        "one). GLPI answers with the active profile's rights only, so a 403 may just mean that another profile " +
+        "(e.g. Technician instead of Self-Service) should be active. Applies to the following calls of this connection.",
+      inputSchema: z.object({ profileId: idSchema().describe("Profile ID from glpi_get_my_profiles") }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ profileId }) => jsonResult({ data: (await changeActiveProfile(config, profileId)) ?? { ok: true } })),
   );
 
   server.registerTool(
@@ -1750,11 +1979,11 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     {
       title: "List locations",
       description: "List GLPI locations with optional pagination.",
-      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema }),
+      inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema, ...listFilterSchema("full name") }),
       outputSchema: outData(),
     },
-    wrap(async ({ range, expand_dropdowns }) => {
-      const result = await catalogueRead("location", () => listLocations(config, { range, expand_dropdowns }));
+    wrap(async ({ range, expand_dropdowns, ...f }) => {
+      const result = await catalogueRead("location", () => listLocations(config, { range, expand_dropdowns, ...listFilter(f) }));
       return jsonResult({ data: Array.isArray(result) ? result : [] });
     }),
   );
@@ -1781,9 +2010,16 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     { field: "users_id", itemtype: "User", as: "user_name" },
   ];
 
-  const assetTypeSchema = z
+  /** The cross-type search runs one query per type: it keeps the main types. */
+  const searchAssetTypeSchema = z
     .enum(ASSET_TYPES)
     .describe("Asset itemtype, e.g. Computer, Monitor, Printer, NetworkEquipment, Software");
+  const assetTypeSchema = z
+    .enum(ALL_ASSET_TYPES)
+    .describe(
+      "Asset itemtype: Computer, Monitor, Printer, NetworkEquipment, Peripheral, Phone, Software, Rack, Enclosure, " +
+        "SoftwareLicense, Certificate, Appliance, Line, Cluster, PDU, PassiveDCEquipment, Cable, Unmanaged, DatabaseInstance",
+    );
 
   server.registerTool(
     "glpi_list_assets",
@@ -1922,7 +2158,7 @@ export function registerV1Tools(server: McpServer, config: GlpiConfig, opts: V1T
     {
       title: "Search assets",
       description: ASSET_SEARCH_DESCRIPTION("glpi_get_asset_details", "glpi_list_ticket_items"),
-      inputSchema: assetSearchInput(assetTypeSchema),
+      inputSchema: assetSearchInput(searchAssetTypeSchema),
       outputSchema: assetSearchOutput,
     },
     wrap(async (q) => {

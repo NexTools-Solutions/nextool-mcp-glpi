@@ -1,6 +1,6 @@
 # MCP GLPI — Tools Reference
 
-**Version:** 3.12.0 | **Tools:** 121 (66 read / 45 write / 10 destructive) | **Resources:** 4 | **Prompts:** 4
+**Version:** 3.13.0 | **Tools:** 129 (68 read / 49 write / 12 destructive) | **Resources:** 4 | **Prompts:** 4
 **Last updated:** 2026-12-11 – tables generated from the running server (`tools/list`), not by hand. Regenerate from `tools/list` at each release.
 
 Every tool is prefixed with `glpi_`. The **Kind** column is the MCP annotation the server
@@ -76,7 +76,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_create_ticket` | write | Create a new ticket. Common fields: name (title), content (description), entities_id, users_id_requester, itilcategories_id, type (1=Incident, 2=Request), urgency, impact, priority. |
 | `glpi_update_ticket` | write | Update an existing ticket by ID. |
 
-### Ticket actors (6)
+### Ticket actors (12)
 
 | Tool | Kind | Description |
 |------|------|-------------|
@@ -86,6 +86,12 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_list_ticket_groups` | read | List all groups linked to a ticket (requester, observer, assigned), with each group's name (group_name) beside groups_id and type_name (in the GLPI user's language). type: 1=Requester, 2=Assigned, 3=Observer. |
 | `glpi_add_ticket_group` | write | Add a group to a ticket as requester, observer, or assigned. type: 1=Requester, 2=Assigned, 3=Observer. |
 | `glpi_delete_ticket_group` | destructive | Remove a group-ticket link by Group_Ticket ID (get the ID from glpi_list_ticket_groups). |
+| `glpi_list_itil_actors` | read | List the users, groups and suppliers of a ticket, change or problem with their role (requester, assigned, observer) and name (name); link_id identifies each link (to remove it). |
+| `glpi_add_itil_actor` | write | Add a user, group or supplier to a ticket, change or problem as requester, assigned or observer (a supplier can only be assigned). E.g. assign change 12 to group 3: itemtype Change, itemId 12, actor group, actorId 3, role assigned. |
+| `glpi_delete_itil_actor` | destructive | Remove a user, group or supplier link from a ticket, change or problem by its link_id (glpi_list_itil_actors). |
+| `glpi_list_itil_links` | read | List the tickets, changes and problems linked to an item, with the relation between two items of the same type (linked, duplicates, child_of, parent_of, read from this item); link_itemtype and link_id identify each link (to remove it). |
+| `glpi_add_itil_link` | write | Link two items: a ticket to a problem or change ("this incident is caused by problem 12"), a change to a problem, or two tickets (relation: linked, duplicates, child_of, parent_of, read from the first item; two changes or two problems need GLPI 11+). |
+| `glpi_delete_itil_link` | destructive | Remove a link between a ticket, change or problem and another item, by the link_itemtype and link_id of glpi_list_itil_links. |
 
 ### Followups, solutions, tasks (17)
 
@@ -210,18 +216,19 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_get_my_entities` | read | Get the list of entities available to the current user. |
 | `glpi_get_my_profiles` | read | Get the list of profiles available to the current user. |
 
-### Documents (8)
+### Documents (9)
 
 | Tool | Kind | Description |
 |------|------|-------------|
 | `glpi_list_documents` | read | List documents with optional pagination. |
 | `glpi_get_document` | read | Retrieve a document by ID. |
-| `glpi_create_document` | write | Create a document (metadata). Fields: name, entities_id, comment, etc. |
+| `glpi_create_document` | write | Create a document record only (metadata, no file): name, entities_id, comment, link. To upload a file use glpi_add_document. |
 | `glpi_delete_document` | destructive | Delete a document by ID: GLPI moves it to the trash (restorable from GLPI); the file is kept until it is purged there. |
-| `glpi_list_document_items` | read | List links between documents and other items. |
+| `glpi_list_document_items` | read | List links between documents and items. With itemtype and items_id: the documents attached to that item (e.g. the attachments of a ticket); open one with glpi_get_document. |
 | `glpi_get_document_item` | read | Retrieve a Document_Item link by ID. |
 | `glpi_create_document_item` | write | Create a link between a document and an item (Ticket, KnowbaseItem, etc.). |
 | `glpi_delete_document_item` | destructive | Remove a Document_Item link by ID. |
+| `glpi_add_document` | write | Upload a file to GLPI as a document, optionally attached to an item (e.g. a ticket: itemtype Ticket, items_id). The file goes inline as base64 (content_base64), up to 10 MB. glpi_create_document only writes the document record, without a file. |
 
 ### Knowledge base (10)
 
@@ -253,7 +260,7 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_create_rule_criteria` | write | Create a new criteria for a rule. Fields: rules_id, criteria (field name), condition, pattern. |
 | `glpi_create_rule_action` | write | Create a new action for a rule. Fields: rules_id, action_type (assign/regex_result/append_regex_result), field, value. |
 
-### Dropdowns and session (9)
+### Dropdowns and session (10)
 
 | Tool | Kind | Description |
 |------|------|-------------|
@@ -266,3 +273,4 @@ Live catalogues are cached in-process (`GLPI_RESOURCE_CACHE_TTL`, default 300000
 | `glpi_get_itil_category` | read | Retrieve an ITIL category by ID. |
 | `glpi_list_locations` | read | List GLPI locations with optional pagination. |
 | `glpi_get_location` | read | Retrieve a location by ID. |
+| `glpi_change_active_profile` | write | Switch the session to another of the user's profiles (glpi_get_my_profiles lists them, with the active one). GLPI answers with the active profile's rights only, so a 403 may just mean that another profile (e.g. Technician instead of Self-Service) should be active. Applies to the following calls of this connection. |

@@ -239,14 +239,26 @@ export async function nameTicketRows(config: GlpiConfig, rows: Record<string, un
 // glpi_list_my_tickets
 // ---------------------------------------------------------------------------
 
-export const MY_TICKET_ROLES = ["any", "requester", "assigned", "observer"] as const;
+export const MY_TICKET_ROLES = [
+  "any", "requester", "assigned", "observer", "assigned_group", "requester_group", "observer_group",
+] as const;
 export type MyTicketRole = (typeof MY_TICKET_ROLES)[number];
 
 /** Actor search options on Ticket. */
-const ROLE_OPTION: Record<Exclude<MyTicketRole, "any">, number> = {
+const ROLE_OPTION: Record<"requester" | "assigned" | "observer", number> = {
   requester: 4,
   assigned: 5,
   observer: 66,
+};
+
+/**
+ * Group actor search options on Ticket, searched with GLPI's special value "mygroups" (the connected user's groups,
+ * GLPI 10, 11 and 12): "the tickets of my team's queue".
+ */
+const GROUP_ROLE_OPTION: Record<"assigned_group" | "requester_group" | "observer_group", number> = {
+  assigned_group: 8,
+  requester_group: 71,
+  observer_group: 65,
 };
 
 /** Columns asked of the search: id, title, status, type, priority, dates, category, entity, actors, groups. */
@@ -341,13 +353,19 @@ export async function listMyTickets(
     user = await sessionUser(config);
   }
 
-  const roles = role === "any" ? (["requester", "assigned", "observer"] as const) : ([role] as const);
-  const actorCriteria = roles.map((r, i) => ({
-    ...(i > 0 ? { link: "OR" } : {}),
-    field: ROLE_OPTION[r],
-    searchtype: "equals",
-    value: user.id,
-  }));
+  const groupRole = role in GROUP_ROLE_OPTION ? (role as keyof typeof GROUP_ROLE_OPTION) : undefined;
+  if (groupRole && params.users_id !== undefined && params.users_id !== null && String(params.users_id) !== "") {
+    throw new Error(`role ${role} works for the connected user's own groups only; leave users_id out.`);
+  }
+  const roles = role === "any" ? (["requester", "assigned", "observer"] as const) : groupRole ? [] : ([role] as const);
+  const actorCriteria = groupRole
+    ? [{ field: GROUP_ROLE_OPTION[groupRole], searchtype: "equals", value: "mygroups" }]
+    : (roles as ReadonlyArray<keyof typeof ROLE_OPTION>).map((r, i) => ({
+        ...(i > 0 ? { link: "OR" } : {}),
+        field: ROLE_OPTION[r],
+        searchtype: "equals",
+        value: user.id,
+      }));
   const criteria: Record<string, unknown>[] = [actorCriteria.length === 1 ? actorCriteria[0] : { criteria: actorCriteria }];
   if (statuses.length) criteria.push({ link: "AND", ...statusCriterion(statuses) });
 
@@ -406,4 +424,43 @@ export async function listMyTickets(
     total: typeof res?.totalcount === "number" ? res.totalcount : rows.length,
     rows,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Changes and problems by status
+// ---------------------------------------------------------------------------
+
+/**
+ * GET /Change and /Problem cannot filter on status; the search can ("notold" = not solved nor closed, or the codes).
+ * The search columns are mapped to the field names of the plain listing so the rows look the same, with the total.
+ */
+export async function listItilByStatus(
+  config: GlpiConfig,
+  itemtype: "Change" | "Problem",
+  params: { status: string; range?: string; sort?: TicketSortField; order?: "asc" | "desc" },
+): Promise<{ rows: Record<string, unknown>[]; total: number }> {
+  const raw = params.status.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (!raw.length) throw new Error('status must be "open" or status codes, e.g. "1,9" (see glpi://code-maps).');
+  const bad = raw.filter((s) => s !== "open" && !/^\d+$/.test(s));
+  if (bad.length) throw new Error(`status: ${bad.join(", ")} is neither "open" nor a numeric status code (see glpi://code-maps).`);
+  const values: Array<string | number> = raw.map((s) => (s === "open" ? "notold" : Number(s)));
+  const crit = values.map((v, i) => ({ ...(i > 0 ? { link: "OR" } : {}), field: STATUS_OPTION, searchtype: "equals", value: v }));
+  const res = await search(config, itemtype, {
+    criteria: crit.length === 1 ? crit : [{ criteria: crit }],
+    forcedisplay: [2, 1, 12, 3, 15, 19, 7, 80],
+    range: params.range,
+    sort: SORT_OPTION[params.sort ?? "date_mod"],
+    order: params.order === "asc" ? "ASC" : "DESC",
+  });
+  const rows = (res?.data ?? []).map((r) => ({
+    id: r["2"],
+    name: r["1"],
+    status: r["12"],
+    priority: r["3"],
+    date: r["15"],
+    date_mod: r["19"],
+    category_name: r["7"] ?? null,
+    entity_name: r["80"] ?? null,
+  }));
+  return { rows, total: typeof res?.totalcount === "number" ? res.totalcount : rows.length };
 }

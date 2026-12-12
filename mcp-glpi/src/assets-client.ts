@@ -26,6 +26,26 @@ export const ASSET_TYPES = [
 
 export type AssetType = (typeof ASSET_TYPES)[number];
 
+/**
+ * More asset types of GLPI's Assets and Management menus (GLPI 10, 11 and 12), for the per-type tools on API v1
+ * (list, get, create, update, history, ITIL links). The cross-type search keeps ASSET_TYPES: it queries each type.
+ */
+export const MORE_ASSET_TYPES = [
+  "SoftwareLicense",
+  "Certificate",
+  "Appliance",
+  "Line",
+  "Cluster",
+  "PDU",
+  "PassiveDCEquipment",
+  "Cable",
+  "Unmanaged",
+  "DatabaseInstance",
+] as const;
+
+export const ALL_ASSET_TYPES = [...ASSET_TYPES, ...MORE_ASSET_TYPES] as const;
+export type AnyAssetType = (typeof ALL_ASSET_TYPES)[number];
+
 export function isAssetType(v: string): v is AssetType {
   return (ASSET_TYPES as readonly string[]).includes(v);
 }
@@ -36,7 +56,7 @@ export function isAssetType(v: string): v is AssetType {
 
 export async function listAssets(
   config: GlpiConfig,
-  assetType: AssetType,
+  assetType: AnyAssetType,
   params?: { range?: string; expand_dropdowns?: boolean; only_id?: boolean },
 ) {
   return glpiRequest<unknown[]>(
@@ -52,7 +72,7 @@ export async function listAssets(
 
 export async function getAsset(
   config: GlpiConfig,
-  assetType: AssetType,
+  assetType: AnyAssetType,
   assetId: number | string,
   params?: { expand_dropdowns?: boolean },
 ) {
@@ -67,7 +87,7 @@ export async function getAsset(
 
 export async function createAsset(
   config: GlpiConfig,
-  assetType: AssetType,
+  assetType: AnyAssetType,
   input: Record<string, unknown>,
 ) {
   return glpiRequest<unknown>(config, "POST", `/${sanitizeId(assetType)}`, { input });
@@ -75,7 +95,7 @@ export async function createAsset(
 
 export async function updateAsset(
   config: GlpiConfig,
-  assetType: AssetType,
+  assetType: AnyAssetType,
   assetId: number | string,
   input: Record<string, unknown>,
 ) {
@@ -196,7 +216,7 @@ export function summarizeRows(rows: Record<string, unknown>[], maxItems: number)
  */
 export async function getAssetDetails(
   config: GlpiConfig,
-  assetType: AssetType,
+  assetType: AnyAssetType,
   assetId: number | string,
   sections: DetailSection[] = DEFAULT_DETAIL_SECTIONS,
   maxItemsPerSection = 25,
@@ -330,7 +350,7 @@ function isRightError(e: unknown): boolean {
  */
 export async function assetHistory(
   config: GlpiConfig,
-  assetType: AssetType,
+  assetType: AnyAssetType,
   assetId: number | string,
   p: { start?: number; limit?: number } = {},
 ): Promise<{ rows: HistoryRow[]; more: boolean }> {
@@ -412,7 +432,7 @@ export async function mapLimit<T, R>(items: T[], n: number, fn: (t: T) => Promis
  */
 export async function assetItilLinks(
   config: GlpiConfig,
-  assetType: AssetType,
+  assetType: AnyAssetType,
   assetId: number | string,
   p: { kind?: ItilLinkKind; start?: number; limit?: number } = {},
 ): Promise<ItilLinks> {

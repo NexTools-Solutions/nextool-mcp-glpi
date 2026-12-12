@@ -20,6 +20,15 @@ export const INPUT_V2: Record<string, string> = {
   locations_id: "location",
   requesttypes_id: "request_type",
   users_id_recipient: "user_recipient",
+  // Dates and service levels under their v1 names (the v2 schema renames them; dropped without an error before).
+  time_to_resolve: "resolution_date",
+  solvedate: "date_solve",
+  closedate: "date_close",
+  externalid: "external_id",
+  slas_id_ttr: "sla_ttr",
+  slas_id_tto: "sla_tto",
+  olas_id_ttr: "ola_ttr",
+  olas_id_tto: "ola_tto",
 };
 
 /** Actor keys of the v1 input (`_users_id_assign`, `_groups_id_observer`…): the v2 sets people through the team endpoint. */

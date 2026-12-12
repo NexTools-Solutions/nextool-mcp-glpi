@@ -14,7 +14,7 @@
 
 import { z } from "zod";
 import { GlpiHttpError } from "@nextoolsolutions/mcp-glpi-core";
-import { getTimelineTemplate, type GlpiV2Config } from "./glpi-v2-client.js";
+import { getSession, getTimelineTemplate, type GlpiV2Config } from "./glpi-v2-client.js";
 import { itemIdSchema } from "./ids.js";
 import { timelineInput } from "./itil-input.js";
 
@@ -310,6 +310,12 @@ export async function timelineInputV2(
         );
       }
       out.content = text;
+    }
+    // A task template set to "use the current user" makes whoever adds the task its technician (as in the form).
+    if (kind === "task" && tpl.use_current_user === true && out.user_tech === undefined) {
+      const session = await getSession(cfg).catch(() => undefined);
+      const me = positiveId((session as Record<string, unknown> | undefined)?.user_id);
+      if (me !== undefined) out.user_tech = me;
     }
     for (const [from, to] of Object.entries(spec.copy)) {
       if (out[to] !== undefined) continue;

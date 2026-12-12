@@ -57,6 +57,7 @@ const TICKETS = [
   "glpi_delete_ticket_user", "glpi_list_ticket_groups", "glpi_add_ticket_group",
   "glpi_delete_ticket_group", "glpi_list_ticket_tasks", "glpi_add_ticket_task",
   "glpi_get_ticket_stats", "glpi_list_itil_categories", "glpi_get_itil_category",
+  "glpi_list_itil_links", "glpi_add_itil_link", "glpi_delete_itil_link",
   "glpi_list_itil_followup_templates", "glpi_get_itil_followup_template",
   "glpi_list_solution_types", "glpi_list_solution_templates",
   "glpi_v2_list_tickets", "glpi_v2_get_ticket", "glpi_v2_create_ticket", "glpi_v2_update_ticket",
@@ -72,6 +73,8 @@ const ITIL = [
   "glpi_list_changes", "glpi_get_change", "glpi_create_change", "glpi_update_change",
   "glpi_list_change_followups", "glpi_add_change_followup", "glpi_add_change_solution",
   "glpi_list_change_tasks", "glpi_add_change_task",
+  "glpi_list_itil_actors", "glpi_add_itil_actor", "glpi_delete_itil_actor",
+  "glpi_list_itil_links", "glpi_add_itil_link", "glpi_delete_itil_link",
   "glpi_list_problems", "glpi_get_problem", "glpi_create_problem", "glpi_update_problem",
   "glpi_list_problem_followups", "glpi_add_problem_followup", "glpi_add_problem_solution",
   "glpi_list_problem_tasks", "glpi_add_problem_task",
@@ -110,7 +113,7 @@ const KB = [
 ] as const;
 
 const DOCUMENTS = [
-  "glpi_list_documents", "glpi_get_document", "glpi_create_document", "glpi_delete_document",
+  "glpi_list_documents", "glpi_get_document", "glpi_create_document", "glpi_add_document", "glpi_delete_document",
   "glpi_list_document_items", "glpi_get_document_item", "glpi_create_document_item",
   "glpi_delete_document_item",
   "glpi_v2_list_documents", "glpi_v2_get_document", "glpi_v2_create_document",
@@ -119,7 +122,7 @@ const DOCUMENTS = [
 
 /** User and group reads; creating or changing them is administration (ADMIN_WRITE_TOOLS). */
 const USERS = [
-  "glpi_get_user", "glpi_search_user_by_email", "glpi_list_users", "glpi_list_groups", "glpi_get_group",
+  "glpi_get_user", "glpi_search_user_by_email", "glpi_change_active_profile", "glpi_get_my_profiles", "glpi_list_users", "glpi_list_groups", "glpi_get_group",
   "glpi_v2_list_users", "glpi_v2_get_user", "glpi_v2_get_me", "glpi_v2_list_groups", "glpi_v2_get_group",
 ] as const;
 
@@ -163,6 +166,7 @@ const ADMIN = [
   "glpi_list_users", "glpi_get_user", "glpi_list_groups", "glpi_get_group",
   "glpi_v2_list_users", "glpi_v2_get_user", "glpi_v2_list_groups", "glpi_v2_get_group",
   "glpi_create_entity", "glpi_update_entity", "glpi_delete_entity", "glpi_change_active_entities",
+  "glpi_change_active_profile",
   "glpi_get_full_session",
   "glpi_list_rules", "glpi_get_rule_ticket", "glpi_list_rule_ticket_criteria",
   "glpi_list_rule_ticket_actions", "glpi_list_rule_criteria", "glpi_list_rule_actions",

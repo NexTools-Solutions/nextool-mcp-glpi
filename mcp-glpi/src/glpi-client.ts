@@ -706,8 +706,8 @@ export async function searchUserByEmail(config: GlpiConfig, email: string, param
 // ---------------------------------------------------------------------------
 
 /** List documents */
-export async function listDocuments(config: GlpiConfig, params?: { range?: string }) {
-  return glpiRequest<unknown>(config, "GET", withQs("/Document", { range: params?.range }));
+export async function listDocuments(config: GlpiConfig, params?: { range?: string } & ListFilter) {
+  return glpiRequest<unknown>(config, "GET", withQs("/Document", { range: params?.range, ...filterQs("name", params) }));
 }
 
 /** Get a document by ID */
@@ -720,6 +720,76 @@ export async function createDocument(config: GlpiConfig, input: Record<string, u
   return glpiRequest<unknown>(config, "POST", "/Document", { input });
 }
 
+/** Largest file uploaded through glpi_add_document (decoded size): an assistant sends it inline as base64. */
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Upload a file as a GLPI document (multipart: uploadManifest + filename[0], GLPI 10, 11 and 12), optionally
+ * attached to an item (itemtype + items_id: GLPI creates the Document_Item). glpi_create_document only wrote the
+ * record, without any file.
+ */
+export async function uploadDocument(
+  config: GlpiConfig,
+  p: {
+    filename: string;
+    contentBase64: string;
+    mimeType?: string;
+    name?: string;
+    comment?: string;
+    itemtype?: string;
+    items_id?: number | string;
+    entities_id?: number;
+  },
+) {
+  const filename = p.filename.trim().replace(/[\\/]/g, "_");
+  if (!filename) throw new Error("filename is required (e.g. report.pdf).");
+  const clean = p.contentBase64.replace(/^data:[^;,]*;base64,/, "").replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(clean)) throw new Error("content_base64 is not valid base64. Nothing was saved.");
+  const bytes = Buffer.from(clean, "base64");
+  if (!bytes.length) throw new Error("content_base64 is empty. Nothing was saved.");
+  if (bytes.length > MAX_UPLOAD_BYTES) {
+    throw new Error(`The file has ${bytes.length} bytes; the limit here is ${MAX_UPLOAD_BYTES} (10 MB). Nothing was saved.`);
+  }
+  const input: Record<string, unknown> = { name: p.name?.trim() || filename, _filename: [filename] };
+  if (p.comment) input.comment = p.comment;
+  if (p.entities_id !== undefined) input.entities_id = p.entities_id;
+  if (p.itemtype && p.items_id !== undefined) {
+    input.itemtype = p.itemtype;
+    input.items_id = Number(String(p.items_id).replace(/^#/, ""));
+  }
+  const send = async (token: string) => {
+    const form = new FormData();
+    form.append("uploadManifest", JSON.stringify({ input }));
+    form.append("filename[0]", new Blob([bytes], { type: p.mimeType || "application/octet-stream" }), filename);
+    const headers: Record<string, string> = { "Session-Token": token };
+    if (config.appToken) headers["App-Token"] = config.appToken;
+    // FormData sets its own multipart Content-Type with the boundary.
+    return fetchWithTimeout(
+      getApiBase(config) + "/Document",
+      { method: "POST", headers, body: form as unknown as string },
+      config.fetchImpl,
+    );
+  };
+  let res = await send(await getSessionToken(config));
+  let text = await res.text();
+  if (res.status === 401 || (res.status === 400 && /ERROR_SESSION_TOKEN_(?:MISSING|INVALID)/.test(text))) {
+    sessionTokens.delete(sessionKey(config));
+    res = await send(await getSessionToken(config));
+    text = await res.text();
+  }
+  if (!res.ok) {
+    let msg = text;
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (Array.isArray(parsed)) msg = `${parsed[1] ?? parsed[0]}${parsed[0] && parsed[1] ? ` [${parsed[0]}]` : ""}`;
+    } catch {
+      /* keep the raw text */
+    }
+    throw new GlpiApiError(`GLPI POST /Document (upload): ${res.status} – ${msg}`, res.status, "POST", "/Document");
+  }
+  return text ? (JSON.parse(text) as unknown) : undefined;
+}
+
 /** Delete a document */
 export async function deleteDocument(config: GlpiConfig, documentId: number | string) {
   return glpiRequest<unknown>(config, "DELETE", `/Document/${id(documentId)}`);
@@ -730,7 +800,16 @@ export async function deleteDocument(config: GlpiConfig, documentId: number | st
 // ---------------------------------------------------------------------------
 
 /** List document-item links */
-export async function listDocumentItems(config: GlpiConfig, params?: { range?: string }) {
+export async function listDocumentItems(
+  config: GlpiConfig,
+  params?: { range?: string; itemtype?: string; items_id?: number | string },
+) {
+  // The documents of one item (a ticket's attachments): GLPI's sub-item route, filtered on its side.
+  if (params?.itemtype && params.items_id !== undefined) {
+    return glpiRequest<unknown>(
+      config, "GET", withQs(`/${id(params.itemtype)}/${id(params.items_id)}/Document_Item`, { range: params.range }),
+    );
+  }
   return glpiRequest<unknown>(config, "GET", withQs("/Document_Item", { range: params?.range }));
 }
 
@@ -757,8 +836,26 @@ export async function deleteDocumentItem(config: GlpiConfig, documentItemId: num
 // ---------------------------------------------------------------------------
 
 /** List knowledge base items */
-export async function listKnowbaseItems(config: GlpiConfig, params?: { range?: string }) {
-  return glpiRequest<unknown>(config, "GET", withQs("/KnowbaseItem", { range: params?.range }));
+/**
+ * Text search and order on a plain listing (GLPI's getAllItems): searchText[<field>] matches "contains" (GLPI 10, 11
+ * and 12), sort / order on a column of the item.
+ */
+export interface ListFilter {
+  search?: string;
+  sort?: string;
+  order?: "ASC" | "DESC";
+}
+
+function filterQs(field: string, f?: ListFilter): Record<string, string | undefined> {
+  return {
+    ...(f?.search ? { [`searchText[${field}]`]: f.search } : {}),
+    sort: f?.sort,
+    order: f?.order,
+  };
+}
+
+export async function listKnowbaseItems(config: GlpiConfig, params?: { range?: string } & ListFilter) {
+  return glpiRequest<unknown>(config, "GET", withQs("/KnowbaseItem", { range: params?.range, ...filterQs("name", params) }));
 }
 
 /** Get a knowledge base item by ID */
@@ -1227,10 +1324,10 @@ export async function listRequestTypes(config: GlpiConfig, params?: { range?: st
 // ---------------------------------------------------------------------------
 
 /** List groups */
-export async function listGroups(config: GlpiConfig, params?: { range?: string; expand_dropdowns?: boolean }) {
+export async function listGroups(config: GlpiConfig, params?: { range?: string; expand_dropdowns?: boolean } & ListFilter) {
   return glpiRequest<unknown[]>(
     config, "GET",
-    withQs("/Group", { range: params?.range, expand_dropdowns: params?.expand_dropdowns }),
+    withQs("/Group", { range: params?.range, expand_dropdowns: params?.expand_dropdowns, ...filterQs("completename", params) }),
   );
 }
 
@@ -1248,10 +1345,10 @@ export async function getGroup(config: GlpiConfig, groupId: number | string) {
 // ---------------------------------------------------------------------------
 
 /** List users */
-export async function listUsers(config: GlpiConfig, params?: { range?: string; expand_dropdowns?: boolean }) {
+export async function listUsers(config: GlpiConfig, params?: { range?: string; expand_dropdowns?: boolean } & ListFilter) {
   return glpiRequest<unknown[]>(
     config, "GET",
-    withQs("/User", { range: params?.range, expand_dropdowns: params?.expand_dropdowns }),
+    withQs("/User", { range: params?.range, expand_dropdowns: params?.expand_dropdowns, ...filterQs("name", params) }),
   );
 }
 
@@ -1363,8 +1460,16 @@ export async function addProblemSolution(
 // ---------------------------------------------------------------------------
 
 /** Get entities available to the current user */
-export async function getMyEntities(config: GlpiConfig) {
-  return glpiRequest<unknown>(config, "GET", "/getMyEntities");
+export async function getMyEntities(config: GlpiConfig, isRecursive?: boolean) {
+  return glpiRequest<unknown>(config, "GET", withQs("/getMyEntities", { is_recursive: isRecursive }));
+}
+
+/**
+ * Switch the session's active profile (GLPI 10, 11 and 12). A user with several profiles (e.g. Self-Service and
+ * Technician) reads and writes with the active one only: a 403 may just mean the wrong profile is active.
+ */
+export async function changeActiveProfile(config: GlpiConfig, profileId: number | string) {
+  return glpiRequest<unknown>(config, "POST", "/changeActiveProfile", { profiles_id: Number(profileId) });
 }
 
 /** Get profiles available to the current user */
@@ -1377,10 +1482,10 @@ export async function getMyProfiles(config: GlpiConfig) {
 // ---------------------------------------------------------------------------
 
 /** List locations */
-export async function listLocations(config: GlpiConfig, params?: { range?: string; expand_dropdowns?: boolean }) {
+export async function listLocations(config: GlpiConfig, params?: { range?: string; expand_dropdowns?: boolean } & ListFilter) {
   return glpiRequest<unknown[]>(
     config, "GET",
-    withQs("/Location", { range: params?.range, expand_dropdowns: params?.expand_dropdowns }),
+    withQs("/Location", { range: params?.range, expand_dropdowns: params?.expand_dropdowns, ...filterQs("completename", params) }),
   );
 }
 

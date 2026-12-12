@@ -515,15 +515,33 @@ export function getEntity(cfg: GlpiV2Config, entityId: number | string) {
   return glpiV2Request<Record<string, unknown>>(cfg, "GET", `/Administration/Entity/${id(entityId)}`);
 }
 
+/**
+ * Writable properties of the v2 Entity schema besides name, comment and parent (GLPI 11): address, contact and
+ * notification e-mails. They used to be left out of the body, so an entity was created without them.
+ */
+const ENTITY_FIELDS = [
+  "registration_number", "address", "postcode", "town", "city", "state", "country", "latitude", "longitude", "altitude",
+  "website", "phone", "fax", "email", "admin_email", "admin_email_name", "from_email", "from_email_name",
+  "noreply_email", "noreply_email_name", "replyto_email", "replyto_email_name", "notification_subject_tag",
+];
+
+function entityExtra(data: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  // v1 calls the city "town".
+  if (data.town !== undefined && data.city === undefined) out.city = data.town;
+  for (const k of ENTITY_FIELDS) if (k !== "town" && data[k] !== undefined) out[k] = data[k];
+  return out;
+}
+
 export function createEntity(cfg: GlpiV2Config, data: Record<string, unknown>) {
-  const body: Record<string, unknown> = { name: data.name, comment: data.comment ?? "" };
+  const body: Record<string, unknown> = { name: data.name, comment: data.comment ?? "", ...entityExtra(data) };
   const parentId = data.entities_id ?? (data.parent as { id?: number } | undefined)?.id;
   if (parentId !== undefined && parentId !== null) body.parent = { id: Number(parentId) };
   return glpiV2Request<unknown>(cfg, "POST", "/Administration/Entity", body);
 }
 
 export function updateEntity(cfg: GlpiV2Config, entityId: number | string, data: Record<string, unknown>) {
-  const body: Record<string, unknown> = {};
+  const body: Record<string, unknown> = { ...entityExtra(data) };
   if (data.name !== undefined) body.name = data.name;
   if (data.comment !== undefined) body.comment = data.comment;
   const parentId = data.entities_id ?? (data.parent as { id?: number } | undefined)?.id;

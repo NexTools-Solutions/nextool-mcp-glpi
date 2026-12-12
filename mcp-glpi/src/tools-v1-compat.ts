@@ -10,7 +10,7 @@ import {
   listUsers, getUser, listGroups, getGroup, listEntities, getEntity,
   listITILCategories, getITILCategory, listLocations, getLocation, listSolutionTypes, listSolutionTemplates,
   listDocuments, getDocument, listKBArticles, getKBArticle, listKBCategories, getKBCategory,
-  countCollection, listAssetsV2, getAssetV2, assetHistoryV2, assetItilV2,
+  countCollection, listAssetsV2, getAssetV2, assetHistoryV2, assetItilV2, getTimelineTemplate, glpiV2Request,
 } from "./glpi-v2-client.js";
 import { ASSET_TYPES, DEFAULT_DETAIL_SECTIONS, DETAIL_SECTIONS, ITIL_LINK_KINDS, TICKET_STATUS, type DetailSection } from "./assets-client.js";
 import { ASSET_SEARCH_DESCRIPTION, assetSearchInput, assetSearchOutput, ticketItemtypeSchema } from "./asset-tool-schemas.js";
@@ -23,7 +23,7 @@ import {
   followupFieldsSchemaV2Only, taskFieldsSchemaV2Only, taskInputV1, timelineInputV2, validationTargetV1,
 } from "./timeline-fields.js";
 import { addTeamMemberOnce, chronological, itilInput, setActors as setItilActors, type Actor } from "./itil-input.js";
-import { MY_TICKET_ROLES, TICKET_SORT_FIELDS, TICKET_STATUS_FILTERS, normalizeStatuses } from "./ticket-lists.js";
+import { TICKET_SORT_FIELDS, TICKET_STATUS_FILTERS, normalizeStatuses } from "./ticket-lists.js";
 
 const idSchema = () => itemIdSchema();
 
@@ -201,8 +201,8 @@ const UNSUPPORTED: Record<string, string> = {
   glpi_get_reservation: `${V2_ONLY} Reservations are not reachable through this connection.`,
   glpi_list_document_items: `${V2_ONLY} Use glpi_list_documents and glpi_get_document.`,
   glpi_get_document_item: `${V2_ONLY} Use glpi_list_documents and glpi_get_document.`,
-  glpi_list_itil_followup_templates: `${V2_ONLY} Followup templates are not reachable through this connection.`,
-  glpi_get_itil_followup_template: `${V2_ONLY} Followup templates are not reachable through this connection.`,
+  glpi_list_itil_links: `${V2_ONLY} Links between tickets, changes and problems are not reachable through this connection.`,
+  glpi_add_itil_link: `${V2_ONLY} Links between tickets, changes and problems are not reachable through this connection; link them in GLPI.`,
   glpi_update_ticket_validation: `${V2_ONLY} Answering an approval needs the ticket ID, which this tool does not take; the approver answers it in GLPI.`,
 };
 
@@ -280,7 +280,7 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
         "Each row names the people (requesters, assigned, observers as {id, name}), status_name, priority_name and " +
         "my_roles. Use this for \"meus chamados\", \"my open tickets\", \"tickets assigned to me\".",
       inputSchema: z.object({
-        role: z.enum(MY_TICKET_ROLES).optional()
+        role: z.enum(["any", "requester", "assigned", "observer"]).optional()
           .describe("Which link to the user: requester, assigned (technician), observer, or any (default)"),
         status: statusSchema().describe(
           "Statuses to include (default open = not solved nor closed): new, assigned (= processing), planned, " +
@@ -523,6 +523,58 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
         })),
       });
     }),
+  );
+
+  server.registerTool(
+    "glpi_list_itil_actors",
+    {
+      title: "List people of a ticket, change or problem",
+      description:
+        "List the users, groups and suppliers of a ticket, change or problem with their role (requester, " +
+        "assigned, observer) and name.",
+      inputSchema: z.object({ itemtype: z.enum(["Ticket", "Change", "Problem"]).describe("ITIL item type"), itemId: idSchema() }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ itemtype, itemId }) => {
+      const get = itemtype === "Ticket" ? getTicket : itemtype === "Change" ? getChange : getProblem;
+      const t = (await get(config, itemId)) as Row | null;
+      const team = Array.isArray(t?.team) ? (t!.team as Member[]) : [];
+      return jsonResult({
+        data: team.map((m) => ({
+          actor: String(m.type ?? "").toLowerCase(),
+          id: m.id,
+          role: m.role,
+          name: m.display_name ?? m.name ?? null,
+        })),
+      });
+    }),
+  );
+
+  // Followup templates: /Dropdowns/FollowupTemplate (API 2.2+).
+  server.registerTool(
+    "glpi_list_itil_followup_templates",
+    {
+      title: "List followup templates",
+      description: "List followup templates (predefined followup text), to pass as itilfollowuptemplates_id when adding a followup.",
+      inputSchema: z.object({ range: rangeSchema }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ range }) => {
+      const r = parseRange(range) ?? { start: 0, limit: 25 };
+      const rows = await glpiV2Request<unknown>(config, "GET", `/Dropdowns/FollowupTemplate?start=${r.start}&limit=${Math.min(r.limit, PAGE)}`);
+      return jsonResult({ data: Array.isArray(rows) ? rows : [] });
+    }),
+  );
+
+  server.registerTool(
+    "glpi_get_itil_followup_template",
+    {
+      title: "Get followup template",
+      description: "Retrieve a followup template by ID, with its text.",
+      inputSchema: z.object({ templateId: idSchema() }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ templateId }) => jsonResult({ data: (await getTimelineTemplate(config, "FollowupTemplate", templateId)) ?? {} })),
   );
 
   server.registerTool(
