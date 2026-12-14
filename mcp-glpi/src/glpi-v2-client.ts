@@ -182,6 +182,8 @@ export function ignoredFilterProblem(filter: string, rows: unknown): string | nu
   }
   const bad: string[] = [];
   for (const p of rsqlProperties(filter)) {
+    // Added by this package to every ITIL listing (nextool-mcp-glpi#5); a field of GLPI's ITIL schema in 11 and 12.
+    if (p === "is_deleted") continue;
     const root = p.split(".")[0];
     if (!roots.has(root)) bad.push(`"${p}" is not a field of these items`);
     else if (objects.has(p) && !leaves.has(p)) {

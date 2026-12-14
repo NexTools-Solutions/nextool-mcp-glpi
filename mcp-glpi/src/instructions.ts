@@ -66,6 +66,28 @@ export function buildInstructions(tools: Iterable<string>, families: Instruction
   if (present(...TICKET_WRITES).length) flow.push("then act: add followups, tasks or solutions, update fields, assign people");
   if (flow.length) parts.push(`Typical flow: ${flow.join("; ")}.`);
 
+  // A count taken from the rows of one page came out short in production (nextool-mcp-glpi#5).
+  const counts = present("glpi_get_ticket_stats", "glpi_count_items");
+  if (find.length) {
+    parts.push(
+      "A listing returns one page: for \"how many\" questions use its total field" +
+        (counts.length ? ` or ${either(counts)}` : "") +
+        ", never the number of rows in the page, and say when an answer covers only part of the items.",
+    );
+  }
+
+  // One profile at a time: a count may differ between the user's profiles (nextool-mcp-glpi#6).
+  const switchProfile = present("glpi_v2_change_active_profile", "glpi_change_active_profile");
+  if (switchProfile.length) {
+    const seeProfile = present("glpi_v2_get_active_profile", "glpi_get_my_profiles", "glpi_v2_get_session");
+    parts.push(
+      "Every call runs with one of the user's GLPI profiles" +
+        (seeProfile.length ? ` (${either(seeProfile)} tells which)` : "") +
+        ": when a count or a listing depends on it, say which profile was used. If the user asks for another " +
+        `profile, or a 403 suggests one, switch with ${either(switchProfile)}.`,
+    );
+  }
+
   const names = [...has];
   const areas = AREAS.filter(([, re]) => names.some((n) => re.test(n))).map(([label]) => label);
   if (areas.length) parts.push(`Also covered by the tools of this server: ${areas.join(", ")}.`);

@@ -124,7 +124,15 @@ const DOCUMENTS = [
 const USERS = [
   "glpi_get_user", "glpi_search_user_by_email", "glpi_change_active_profile", "glpi_get_my_profiles", "glpi_list_users", "glpi_list_groups", "glpi_get_group",
   "glpi_v2_list_users", "glpi_v2_get_user", "glpi_v2_get_me", "glpi_v2_list_groups", "glpi_v2_get_group",
+  "glpi_v2_get_active_profile", "glpi_v2_change_active_profile",
 ] as const;
+
+/**
+ * Which of the user's profiles (and entity) the next calls use. In core although they are not reads: switching is
+ * the user's own access, which GLPI checks (and, on NexTool MCP Connect connections, the administrator's
+ * allow-list of profiles for AI assistants), and a 403 often just means another profile should be active.
+ */
+const SESSION_CONTEXT = ["glpi_change_active_profile", "glpi_change_active_entities", "glpi_v2_change_active_profile"] as const;
 
 const SEARCH = ["glpi_search", "glpi_count_items", "glpi_list_search_options"] as const;
 
@@ -193,6 +201,7 @@ const CORE = unique([
     (name) => classifyTool(name) === "read",
   ),
   ...TICKETS.filter((name) => classifyTool(name) === "write"),
+  ...SESSION_CONTEXT,
 ]).filter((name) => !ADMIN_WRITE_TOOLS.includes(name));
 
 export const TOOLSETS: Readonly<Record<string, ToolsetDefinition>> = {

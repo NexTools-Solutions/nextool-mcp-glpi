@@ -1,6 +1,6 @@
 # mcp-glpi-v2 — Tools Reference
 
-Complete reference for all 66 API v2 tools (`glpi_v2_*`) of mcp-glpi 3.13.0, generated from the running server (`tools/list`). Tools are organized by category and listed with their registered name and description.
+Complete reference for all 68 API v2 tools (`glpi_v2_*`) of mcp-glpi 3.14.0, generated from the running server (`tools/list`). Tools are organized by category and listed with their registered name and description.
 
 All list tools support common parameters: `filter` (RSQL), `start` (offset), `limit` (max items), `sort` (e.g. `name:asc`).
 
@@ -192,11 +192,13 @@ API path: `/Rule/Collection`
 
 ---
 
-## Session & Health (2 tools)
+## Session & Health (4 tools)
 
 | Tool | Description |
 |------|-------------|
 | `glpi_v2_get_session` | Get current session information (active profile, entity, etc.). |
+| `glpi_v2_get_active_profile` | Which of the user's GLPI profiles this connection acts with, its source (temporary switch, connection profile, default) and the user's profiles with `allowed`. Needs the NexTool MCP Connect module. |
+| `glpi_v2_change_active_profile` | Switch profile and/or entity for the next calls (temporary: 1 hour without use; `profile_id: 0` goes back). Only profiles the GLPI administrator allows for AI assistants. Needs the NexTool MCP Connect module. |
 | `glpi_v2_health_check` | Check GLPI instance status and API availability. |
 
 ---

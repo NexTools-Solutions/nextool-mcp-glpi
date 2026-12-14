@@ -3,6 +3,7 @@ import { z } from "zod";
 import { catalogueRead } from "./catalogue.js";
 import { jsonResult, type makeWrap } from "@nextoolsolutions/mcp-glpi-core";
 import type { GlpiV2Config, ITILItemtype } from "./glpi-v2-client.js";
+import { changeActiveProfileV2, getActiveProfileV2 } from "./profile-v2.js";
 import {
   listTickets, getTicket, createTicket, updateTicket,
   listChanges, getChange, listProblems, getProblem,
@@ -58,6 +59,10 @@ export interface V1CompatDeps {
   wrap: Wrap;
   labelItil: (itemtype: ITILItemtype, result: unknown) => Promise<unknown>;
   withStatusFilter: (filter: string | undefined, status: string | readonly string[] | undefined) => string | undefined;
+  /** One page of a listing with GLPI's total for all of it (Content-Range). */
+  pagedRows: (call: (cfg: GlpiV2Config) => Promise<unknown>) => Promise<{ rows: Row[]; total?: number; hasMore?: boolean }>;
+  /** Adds `is_deleted==false` to an ITIL filter: GLPI's API v2 lists the trash with the rest. */
+  withoutTrash: (filter: string | undefined, includeDeleted?: boolean) => string | undefined;
 }
 
 type Row = Record<string, unknown>;
@@ -207,7 +212,7 @@ const UNSUPPORTED: Record<string, string> = {
 };
 
 export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, deps: V1CompatDeps): void {
-  const { wrap, labelItil, withStatusFilter } = deps;
+  const { wrap, labelItil, withStatusFilter, pagedRows, withoutTrash } = deps;
   const rangeSchema = z
     .string()
     .regex(/^\d+-\d+$/, "must be start-end, e.g. 0-49 (first 50 items)")
@@ -221,6 +226,24 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
   const orderSchema = () => z.enum(["asc", "desc"]).optional().describe("Sort direction (default desc = most recent first)");
   const outData = () => z.object({ data: z.unknown() });
   const outRows = () => z.object({ data: z.unknown(), total: z.number().optional() });
+  const outPage = () =>
+    z.object({
+      data: z.unknown(),
+      total: z.number().optional().describe("Every matching item, not just this page"),
+      has_more: z.boolean().optional().describe("More pages exist after this one"),
+      count_note: z.string().optional(),
+    });
+  /** A page with GLPI's total; a partial page says so in words, for clients that read only the text. */
+  function pageResult(data: Row[], total: number | undefined, hasMore: boolean | undefined): Row {
+    const out: Row = { data };
+    if (total !== undefined) out.total = total;
+    if (hasMore !== undefined) out.has_more = hasMore;
+    if (hasMore) {
+      out.count_note = `This page has ${data.length} of ${total} matching items. Report ${total} as the count; ` +
+        "ask for the next range only to list more of them.";
+    }
+    return out;
+  }
 
   async function sessionUser(): Promise<{ id: number | undefined; name: string | null }> {
     const s = (await getSession(config)) as Row | null;
@@ -247,7 +270,10 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
       description:
         "List GLPI tickets the connected user may see, most recently updated first by default. Filter by status " +
         "(status: 'open' = not solved nor closed). Each row carries status_name, priority_name and the people " +
-        "(requesters, assigned, observers) as {id, name}. For the user's OWN tickets use glpi_list_my_tickets.",
+        "(requesters, assigned, observers) as {id, name}. For the user's OWN tickets use glpi_list_my_tickets. " +
+        "`data` is ONE page; `total` counts every matching ticket and `has_more` says more pages exist: " +
+        "to answer \"how many\" use `total` (or glpi_get_ticket_stats for a count per status), never the number of rows. " +
+        "Tickets in the trash are left out.",
       inputSchema: z.object({
         range: rangeSchema,
         expand_dropdowns: expandSchema,
@@ -255,18 +281,21 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
         sort: ticketSortSchema(),
         order: orderSchema(),
       }),
-      outputSchema: outRows(),
+      outputSchema: outPage(),
     },
     wrap(async ({ range, status, sort, order }) => {
       const r = parseRange(range) ?? { start: 0, limit: 50 };
-      const raw = await listTickets(config, {
+      // The trash is filtered on the request: dropping it after the page came back shrank the page, and without
+      // the total the model took one page for the whole count (nextool-mcp-glpi#5).
+      const { rows: raw, total, hasMore } = await pagedRows((c) => listTickets(c, {
         start: r.start,
         limit: Math.min(r.limit, PAGE),
         sort: sortParam(sort, order),
-        filter: withStatusFilter(undefined, status),
-      });
+        filter: withoutTrash(withStatusFilter(undefined, status)),
+      }));
       const rows = (await labelItil("Ticket", raw)) as Row[];
-      return jsonResult({ data: (Array.isArray(rows) ? rows : []).filter((t) => !t.is_deleted).map((t) => v1Row(t)) });
+      // Rows still marked deleted mean a GLPI that ignored the filter: they never reach the model.
+      return jsonResult(pageResult((Array.isArray(rows) ? rows : []).filter((t) => !t.is_deleted).map((t) => v1Row(t)), total, hasMore));
     }),
   );
 
@@ -313,11 +342,11 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
           start: p * PAGE,
           limit: PAGE,
           sort: sortParam(sort, order),
-          filter: withStatusFilter(undefined, statuses),
+          filter: withoutTrash(withStatusFilter(undefined, statuses)),
         });
         const batch = Array.isArray(raw) ? (raw as Row[]) : [];
         for (const t of batch) {
-          if (t.is_deleted) continue;
+          if (t.is_deleted) continue; // already filtered on the request; kept for a GLPI that ignores the field
           const team = Array.isArray(t.team) ? (t.team as Member[]) : [];
           if (team.some((m) => m.type === "User" && m.id === me && wanted.includes(m.role ?? ""))) mine.push(t);
         }
@@ -707,19 +736,23 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
       `glpi_list_${it.plural}`,
       {
         title: `List ${it.plural}`,
-        description: `List GLPI ${it.plural}, most recently updated first by default, with status_name and priority_name.`,
+        description:
+          `List GLPI ${it.plural}, most recently updated first by default, with status_name and priority_name. ` +
+          "`data` is ONE page; `total` counts every matching item and `has_more` says more pages exist: " +
+          "to answer \"how many\" use `total`, never the number of rows. Items in the trash are left out.",
         inputSchema: z.object({ range: rangeSchema, expand_dropdowns: expandSchema, sort: itilSortSchema(), order: orderSchema() }),
-        outputSchema: outData(),
+        outputSchema: outPage(),
       },
       wrap(async ({ range, sort, order }) => {
         const r = parseRange(range as string | undefined) ?? { start: 0, limit: 25 };
-        const raw = await it.list(config, {
+        const { rows: raw, total, hasMore } = await pagedRows((c) => it.list(c, {
           start: r.start,
           limit: Math.min(r.limit, PAGE),
           sort: sortParam(sort as string | undefined, order as string | undefined),
-        });
+          filter: withoutTrash(undefined),
+        }));
         const rows = (await labelItil(it.itemtype, raw)) as Row[];
-        return jsonResult({ data: (Array.isArray(rows) ? rows : []).filter((t) => !t.is_deleted).map((t) => v1Row(t)) });
+        return jsonResult(pageResult((Array.isArray(rows) ? rows : []).filter((t) => !t.is_deleted).map((t) => v1Row(t)), total, hasMore));
       }),
     );
 
@@ -845,6 +878,49 @@ export function registerV1CompatTools(server: McpServer, config: GlpiV2Config, d
       const seen = new Map<unknown, Row>();
       for (const p of await sessionProfiles()) for (const e of p.entities) if (!seen.has(e.id)) seen.set(e.id, e);
       return jsonResult({ data: [...seen.values()] });
+    }),
+  );
+
+  // ===========================================================================
+  // Profile and entity switch (nextool-mcp-glpi#6): the v1 names on the NexTool MCP Connect module routes
+  // ===========================================================================
+
+  server.registerTool(
+    "glpi_change_active_profile",
+    {
+      title: "Change active profile",
+      description:
+        "Switch to another of the user's GLPI profiles for the next calls (glpi_get_my_profiles lists them). GLPI " +
+        "answers with the active profile's rights only, so a 403 may just mean that another profile should be active. " +
+        "On this connection the switch is temporary (ends after 1 hour without use; profileId 0 goes back to the " +
+        "connection profile) and only profiles the GLPI administrator allows for AI assistants are accepted.",
+      inputSchema: z.object({
+        profileId: itemIdSchema("Profile ID from glpi_get_my_profiles; 0 = back to the connection profile", { allowZero: true }),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ profileId }) => jsonResult({ data: await changeActiveProfileV2(config, { profileId: Number(profileId) }) })),
+  );
+
+  server.registerTool(
+    "glpi_change_active_entities",
+    {
+      title: "Change active entity",
+      description:
+        "Work in one entity (is_recursive=true to include its sub-entities) for the next calls, keeping the current " +
+        "profile. Temporary on this connection: ends after 1 hour without use.",
+      inputSchema: z.object({
+        entityId: itemIdSchema("Entity ID to switch to (0 = root entity)", { allowZero: true }),
+        is_recursive: z.boolean().optional().describe("Include sub-entities (default: false)"),
+      }),
+      outputSchema: outData(),
+    },
+    wrap(async ({ entityId, is_recursive }) => {
+      const state = await getActiveProfileV2(config);
+      const current = Number((state.active_profile as { id?: unknown } | null)?.id ?? 0);
+      return jsonResult({
+        data: await changeActiveProfileV2(config, { profileId: current, entityId: Number(entityId), isRecursive: is_recursive ?? false }),
+      });
     }),
   );
 
@@ -1134,7 +1210,7 @@ export function v1CompatToolNames(): string[] {
   registerV1CompatTools(
     recorder,
     { baseUrl: "", clientId: "", clientSecret: "", username: "", password: "", scope: "api" },
-    { wrap: passthrough, labelItil: async (_t, r) => r, withStatusFilter: (f) => f },
+    { wrap: passthrough, labelItil: async (_t, r) => r, withStatusFilter: (f) => f, pagedRows: async () => ({ rows: [] }), withoutTrash: (f) => f },
   );
   compatNames = names;
   return names;

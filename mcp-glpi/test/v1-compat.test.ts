@@ -126,7 +126,7 @@ describe("v1Compat", () => {
     assert.equal(rows[0].assigned[0].name, "Rafael");
     assert.deepEqual(any.structuredContent.user, { id: 124, name: "Rafael Souza" });
     const list = g.calls.find((c) => c.path.endsWith("/Assistance/Ticket"))!;
-    assert.match(decodeURIComponent(list.query), /filter=status\.id=in=\(1,2,3,4,10\)/);
+    assert.match(decodeURIComponent(list.query), /filter=\(status\.id=in=\(1,2,3,4,10\)\);is_deleted==false/);
     assert.match(decodeURIComponent(list.query), /sort=date_mod:desc/);
 
     const assigned = (await client.callTool({ name: "glpi_list_my_tickets", arguments: { role: "assigned" } })) as { structuredContent: Record<string, unknown> };

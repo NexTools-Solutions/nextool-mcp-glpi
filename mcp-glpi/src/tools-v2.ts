@@ -46,6 +46,7 @@ import {
   listAssetsV2, getAssetV2, assetHistoryV2, assetItilV2,
 } from "./glpi-v2-client.js";
 import { ASSET_TYPES, ITIL_LINK_KINDS } from "./assets-client.js";
+import { changeActiveProfileV2, getActiveProfileV2 } from "./profile-v2.js";
 import { ASSET_SEARCH_DESCRIPTION, assetSearchInput, assetSearchOutput, ticketItemtypeSchema } from "./asset-tool-schemas.js";
 import {
   addTicketItemV2,
@@ -62,6 +63,18 @@ import {
  * Registered on a server whose write policy, payload formatting and create
  * idempotency are already installed (see index.ts).
  */
+/**
+ * GLPI's total for a listing, from `Content-Range: <from>-<to>/<total>`, and whether rows remain after this page.
+ * An empty page reads `*` or nothing before the slash: then nothing remains.
+ */
+export function totalOf(range: string | null | undefined): { total: number; hasMore: boolean } | undefined {
+  const m = /^\s*(?:(\d+)\s*-\s*(\d+)|\*)?\s*\/\s*(\d+)\s*$/.exec(range ?? "");
+  if (!m) return undefined;
+  const total = Number(m[3]);
+  const to = m[2] !== undefined ? Number(m[2]) : undefined;
+  return { total, hasMore: to !== undefined && to + 1 < total };
+}
+
 export interface RegisterV2Options {
   /** Also serve the everyday ticket tools under their v1 names (see tools-v1-compat.ts). */
   v1Compat?: boolean;
@@ -132,6 +145,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
   const RECENT_FIRST = "date_mod:desc";
   const itilListSchema = listParamsSchema.extend({
     sort: z.string().optional().describe("Sort, e.g. date_mod:desc (default), date:desc, id:asc, priority:desc"),
+    include_deleted: z.boolean().optional().describe("Also list items in the trash (default false, as in GLPI's own lists)"),
   });
   // A new enum for each use: one instance used twice becomes a JSON Schema $ref
   // (#/properties/status/anyOf/0) that some clients cannot resolve.
@@ -176,8 +190,30 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       return res;
     };
     const rows = await call({ ...config, fetchImpl: capturing });
-    const m = /\/(\d+)\s*$/.exec(range ?? "");
-    return Array.isArray(rows) ? { data: rows, ...(m ? { total: Number(m[1]) } : {}) } : rows;
+    if (!Array.isArray(rows)) return rows;
+    const t = totalOf(range);
+    return { data: rows, ...(t ? { total: t.total, has_more: t.hasMore } : {}) };
+  }
+
+  /**
+   * Rows of one page and GLPI's total for the whole listing (`Content-Range: <from>-<to>/<total>`).
+   * The v1Compat listings shape the rows themselves, so they get the parts instead of `paged`'s object.
+   */
+  async function pagedRows(call: (cfg: GlpiV2Config) => Promise<unknown>): Promise<{ rows: Record<string, unknown>[]; total?: number; hasMore?: boolean }> {
+    const r = (await paged(call)) as { data?: unknown; total?: number; has_more?: boolean } | unknown[];
+    if (Array.isArray(r)) return { rows: r as Record<string, unknown>[] };
+    const rows = Array.isArray(r?.data) ? (r.data as Record<string, unknown>[]) : [];
+    return { rows, total: r?.total, hasMore: r?.has_more };
+  }
+
+  /**
+   * Leaves the trash out of an ITIL listing, on the request. GLPI's API v2 lists trashed tickets, changes and
+   * problems with the others; dropping them after the page came back shrank the page and made `total` count them
+   * (nextool-mcp-glpi#5). The caller's filter is kept and ANDed.
+   */
+  function withoutTrash(filter: string | undefined, includeDeleted?: boolean): string | undefined {
+    if (includeDeleted) return filter;
+    return filter ? `(${filter});is_deleted==false` : "is_deleted==false";
   }
 
   /** RSQL on status.id for the status names; the caller's filter is kept and ANDed. */
@@ -276,7 +312,8 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
         "(status: 'open' = not solved nor closed) and/or an RSQL filter; each ticket carries its team " +
         "(requester, assigned, observer) with names. The v2 API cannot filter on the team, so this tool " +
         "cannot narrow to the connected user's own tickets; the v1 family can, when it is enabled." +
-        " Coded fields carry labels beside them (priority_name, urgency_name, impact_name, type_name) in the GLPI user's language.",
+        " Coded fields carry labels beside them (priority_name, urgency_name, impact_name, type_name) in the GLPI user's language." +
+        " The result has `total` (every matching item, not just this page) and `has_more`: to answer \"how many\", use `total`, never the number of rows. Items in the trash are left out unless include_deleted is true.",
       inputSchema: itilListSchema.extend({
         status: z
           .union([statusEnum(), z.array(statusEnum())])
@@ -289,10 +326,12 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       }),
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async ({ status, ...p }) =>
+    wrap(async ({ status, include_deleted, ...p }) =>
       jsonResult(
         await paged(async (c) =>
-          labelItil("Ticket", await listTickets(c, { ...p, sort: p.sort ?? RECENT_FIRST, filter: withStatusFilter(p.filter, status) })),
+          labelItil("Ticket", await listTickets(c, {
+            ...p, sort: p.sort ?? RECENT_FIRST, filter: withoutTrash(withStatusFilter(p.filter, status), include_deleted),
+          })),
         ),
       ),
     ),
@@ -368,11 +407,15 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       title: "List changes",
       description:
         "List change requests via /Assistance/Change, most recently updated first by default. Supports RSQL filter, pagination and sorting." +
-        " Coded fields carry labels beside them (priority_name, urgency_name, impact_name) in the GLPI user's language.",
+        " Coded fields carry labels beside them (priority_name, urgency_name, impact_name) in the GLPI user's language." +
+        " The result has `total` (every matching item, not just this page) and `has_more`: to answer \"how many\", use `total`, never the number of rows. Items in the trash are left out unless include_deleted is true.",
       inputSchema: itilListSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await paged(async (c) => labelItil("Change", await listChanges(c, { ...p, sort: p.sort ?? RECENT_FIRST }))))),
+    wrap(async ({ include_deleted, ...p }) =>
+      jsonResult(await paged(async (c) =>
+        labelItil("Change", await listChanges(c, { ...p, sort: p.sort ?? RECENT_FIRST, filter: withoutTrash(p.filter, include_deleted) })))),
+    ),
   );
 
   server.registerTool(
@@ -423,11 +466,15 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       title: "List problems",
       description:
         "List problems via /Assistance/Problem, most recently updated first by default. Supports RSQL filter, pagination and sorting." +
-        " Coded fields carry labels beside them (priority_name, urgency_name, impact_name) in the GLPI user's language.",
+        " Coded fields carry labels beside them (priority_name, urgency_name, impact_name) in the GLPI user's language." +
+        " The result has `total` (every matching item, not just this page) and `has_more`: to answer \"how many\", use `total`, never the number of rows. Items in the trash are left out unless include_deleted is true.",
       inputSchema: itilListSchema,
       outputSchema: z.object({}).passthrough(),
     },
-    wrap(async (p) => jsonResult(await paged(async (c) => labelItil("Problem", await listProblems(c, { ...p, sort: p.sort ?? RECENT_FIRST }))))),
+    wrap(async ({ include_deleted, ...p }) =>
+      jsonResult(await paged(async (c) =>
+        labelItil("Problem", await listProblems(c, { ...p, sort: p.sort ?? RECENT_FIRST, filter: withoutTrash(p.filter, include_deleted) })))),
+    ),
   );
 
   server.registerTool(
@@ -1247,7 +1294,7 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
   );
 
   // ===========================================================================
-  // SESSION & STATUS (2 tools)
+  // SESSION & STATUS (4 tools)
   // ===========================================================================
 
   server.registerTool(
@@ -1259,6 +1306,45 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
       outputSchema: z.object({}).passthrough(),
     },
     wrap(async () => jsonResult(await getSession(config))),
+  );
+
+  // The profile the connection acts with (nextool-mcp-glpi#6), kept on the GLPI side by NexTool MCP Connect.
+  server.registerTool(
+    "glpi_v2_get_active_profile",
+    {
+      title: "Get active profile",
+      description:
+        "Which of the user's GLPI profiles this connection acts with: active_profile (what the next calls use), its " +
+        "source (switch = temporary switch, connection = chosen by the user in GLPI, default = the default profile), " +
+        "the user's profiles with `allowed` (the GLPI administrator may limit which ones an AI assistant can use) and " +
+        "a temporary switch, if any. Counts and listings depend on the profile: say which one was used when it matters. " +
+        "Needs the NexTool MCP Connect module and a connection created by it.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({}).passthrough(),
+    },
+    wrap(async () => jsonResult(await getActiveProfileV2(config))),
+  );
+
+  server.registerTool(
+    "glpi_v2_change_active_profile",
+    {
+      title: "Change active profile",
+      description:
+        "Switch to another of the user's GLPI profiles (and optionally one entity) for the next calls of this " +
+        "connection, e.g. when the user asks to use an administrator profile or when a 403 means another profile is " +
+        "needed. Only profiles that glpi_v2_get_active_profile marks allowed. The switch is temporary: it ends after 1 " +
+        "hour without use; profile_id 0 goes back to the connection profile right away. Needs the NexTool MCP Connect " +
+        "module and a connection created by it.",
+      inputSchema: z.object({
+        profile_id: z.number().int().min(0).describe("Profile ID from glpi_v2_get_active_profile; 0 = back to the connection profile"),
+        entity_id: z.number().int().min(0).optional().describe("Optional: work in this entity only"),
+        is_recursive: z.boolean().optional().describe("With entity_id: include its sub-entities (default true)"),
+      }),
+      outputSchema: z.object({}).passthrough(),
+    },
+    wrap(async ({ profile_id, entity_id, is_recursive }) =>
+      jsonResult(await changeActiveProfileV2(config, { profileId: profile_id, entityId: entity_id, isRecursive: is_recursive })),
+    ),
   );
 
   server.registerTool(
@@ -1275,5 +1361,5 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     }),
   );
 
-  if (opts.v1Compat) registerV1CompatTools(server, config, { wrap, labelItil, withStatusFilter });
+  if (opts.v1Compat) registerV1CompatTools(server, config, { wrap, labelItil, withStatusFilter, pagedRows, withoutTrash });
 }

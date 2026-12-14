@@ -4,6 +4,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-14
+
+### Added
+- Choose the GLPI profile the assistant acts with on API v2 connections (nextool-mcp-glpi#6):
+  `glpi_v2_get_active_profile` (active profile and entity, the connection profile, a temporary switch and the user's
+  profiles with `allowed`) and `glpi_v2_change_active_profile` (switch profile and/or entity for the next calls;
+  temporary, `profile_id: 0` goes back). On `v1Compat` connections, `glpi_change_active_profile` and
+  `glpi_change_active_entities` do the same. The state lives in GLPI (NexTool MCP Connect module routes
+  `/Nextool/mcpconnect/Session/Profile`, which also enforce the administrator's allow-list of profiles for AI
+  assistants), so it works on the stateless hosted service. The three switch tools are in `core`: switching is the
+  user's own access, still checked by GLPI.
+- Server instructions: name the profile used when a count or a listing depends on it, and how to switch.
+
+### Fixed
+- Ticket counts on API v2 connections came out short (nextool-mcp-glpi#5). GLPI's API v2 lists trashed tickets,
+  changes and problems with the others; the `v1Compat` `glpi_list_tickets` (and `glpi_list_changes` /
+  `glpi_list_problems`) dropped them after the page came back and sent no total, so a model reported one shrunken
+  page as the count. The trash is now filtered on the request (`is_deleted==false`) and the listings carry `total`,
+  `has_more` and, on a partial page, a `count_note` saying which number to report.
+- `glpi_v2_list_tickets`, `glpi_v2_list_changes` and `glpi_v2_list_problems`: `total` counted the trash. Trashed
+  items are now left out, as in GLPI's own lists; `include_deleted: true` brings them back. Every paged v2 listing
+  also carries `has_more`.
+- Server instructions: a listing is one page; "how many" is answered with `total` (or the stats/count tools), never
+  with the number of rows.
+
 ## [3.13.0] - 2026-12-12
 
 ### Added

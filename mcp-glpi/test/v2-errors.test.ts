@@ -51,7 +51,7 @@ function glpi() {
       return json(u.searchParams.get("filter") === "username=like=*zzz*" ? [] : USERS);
     }
     if (u.pathname.endsWith("/Assistance/Ticket")) {
-      if (u.searchParams.get("filter") === "team.id==7") {
+      if (/^\(?team\.id==7\)?(;is_deleted==false)?$/.test(u.searchParams.get("filter") ?? "")) {
         return json({ status: "ERROR", title: "An error occurred while processing your request", detail: null }, 500);
       }
       return json(TICKETS);

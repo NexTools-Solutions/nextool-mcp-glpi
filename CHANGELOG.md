@@ -5,6 +5,18 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-14
+
+### Fixed
+- Ticket counts on API v2 connections came out short (#5): the trash is filtered on the request and every ITIL
+  listing carries `total`, `has_more` and, on a partial page, a `count_note`; the v2 listings no longer count the
+  trash (`include_deleted` brings it back).
+
+### Added
+- Choose the GLPI profile the assistant acts with on API v2 connections (#6): `glpi_v2_get_active_profile`,
+  `glpi_v2_change_active_profile` and, on `v1Compat`, `glpi_change_active_profile` / `glpi_change_active_entities`,
+  on the NexTool MCP Connect module routes. See mcp-glpi/CHANGELOG.md.
+
 ## [3.13.0] - 2026-12-12
 
 ### Added
