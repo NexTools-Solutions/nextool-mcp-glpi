@@ -201,6 +201,24 @@ API path: `/Rule/Collection`
 | `glpi_v2_change_active_profile` | Switch profile and/or entity for the next calls (temporary: 1 hour without use; `profile_id: 0` goes back). Only profiles the GLPI administrator allows for AI assistants. Needs the NexTool MCP Connect module. |
 | `glpi_v2_health_check` | Check GLPI instance status and API availability. |
 
+### NexTool module routes (GLPI 11+, NexTool plugin)
+
+The routes NexTool modules add under `/Nextool/<module>/`, worked from the catalogue the NexTool base serves at
+`/Nextool/Contract` (routes the user can call now, with `effect` read/write, `right_kind` use/admin, parameters and
+`pii_fields`). Writes are looked up in the catalogue first: unknown route, wrong method, a route the user cannot call
+or the wrong kind of right is refused before anything reaches GLPI. Calls go to API 2.3 or later.
+
+The NexTool base itself is listed as module `nextool` (NexTool plugin with module management over the API): `GET /Nextool/nextool/Module[/{key}]` reads the state of the modules (installed, enabled, versions, update, license) with `glpi_v2_get_nextool_data`, and `POST /Nextool/nextool/Module/{key}/Enable|Disable` are module configuration (`right_kind: admin`), so they go through `glpi_v2_run_nextool_admin_action`.
+
+| Tool | Description |
+|------|-------------|
+| `glpi_v2_list_nextool_routes` | Without `module`: a summary per module (path, methods, effect, right_kind). With `module`: each route's description, parameters (`in` = path, query or body) and personal-data fields. `include_unavailable` adds routes the user cannot call now. |
+| `glpi_v2_get_nextool_data` | GET on a module route (`path` with the values in place of `{placeholders}`, `query` by name). Also module metrics: `/Nextool/Metric/Catalog`, `/Nextool/Metric/<module>/<metric>`. |
+| `glpi_v2_run_nextool_action` | POST/PUT/PATCH on an everyday route (`right_kind: use`): start a workflow flow, sign a service order, create the Azure DevOps card of a ticket... In `core`. |
+| `glpi_v2_delete_nextool_item` | DELETE on an everyday route. Destructive: needs `GLPI_ALLOW_DELETE` and a `reason`. In `nextool`. |
+| `glpi_v2_run_nextool_admin_action` | POST/PUT/PATCH on a module configuration route (`right_kind: admin`). Only in `admin`. |
+| `glpi_v2_delete_nextool_admin_item` | DELETE on a module configuration route. Destructive; only in `admin`. |
+
 ---
 
 ## Common Parameters

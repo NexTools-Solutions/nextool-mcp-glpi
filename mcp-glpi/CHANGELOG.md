@@ -4,6 +4,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [3.15.0] - 2026-12-18
+
+### Added
+- NexTool module routes (API v2, GLPI 11 and 12 with the NexTool plugin): six tools work from the catalogue the
+  NexTool base serves at `/Nextool/Contract` instead of one tool per route. `glpi_v2_list_nextool_routes` (a summary
+  per module, or one module's routes with parameters and personal-data fields), `glpi_v2_get_nextool_data` (GET,
+  module metrics included), `glpi_v2_run_nextool_action` / `glpi_v2_delete_nextool_item` (everyday work, right kind
+  `use`) and `glpi_v2_run_nextool_admin_action` / `glpi_v2_delete_nextool_admin_item` (module configuration, right
+  kind `admin`). Before a write the route is looked up in the catalogue: unknown route, wrong method, a route the
+  user cannot call or the wrong kind of right is refused before anything reaches GLPI; paths outside
+  `/Nextool/<module>/` are refused for every tool.
+- Presets: `core` gains the catalogue, the reads and the everyday action (not the delete); new `nextool` preset with
+  the four everyday tools; module configuration only in `admin`, like the other GLPI administration writes.
+- Server instructions point to the catalogue when the tools are registered.
+
 ## [3.14.0] - 2026-12-14
 
 ### Added

@@ -320,7 +320,9 @@ describe("format: markdown on every tool that advertises it", () => {
 
     const failures: string[] = [];
     for (const t of withFormat) {
-      const args = { ...sampleArgs(t.inputSchema as never), format: "markdown" };
+      // A NexTool route path must look like one (/Nextool/<module>/...): "xxxxxxxxx" is refused before any request.
+      const pathed = t.name === "glpi_v2_get_nextool_data" ? { path: "/Nextool/workflow/Ticket/1/EligibleFlows" } : {};
+      const args = { ...sampleArgs(t.inputSchema as never), ...pathed, format: "markdown" };
       const r = (await client.callTool({ name: t.name, arguments: args })) as {
         isError?: boolean;
         content: { type: string; text: string }[];

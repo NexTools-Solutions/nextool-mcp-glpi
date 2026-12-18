@@ -29,7 +29,7 @@ import { registerV1Tools } from "./tools-v1.js";
 import { registerV2Tools } from "./tools-v2.js";
 import { v1CompatToolNames } from "./tools-v1-compat.js";
 
-export const SERVER_VERSION = "3.14.0";
+export const SERVER_VERSION = "3.15.0";
 
 export interface CreatedServer {
   server: McpServer;
@@ -145,7 +145,7 @@ export function createGlpiServer(instance: InstanceConfig, opts: CreateServerOpt
       ),
     // Aggregates, not GLPI items: their payload must not be run through the
     // whitelist of the itemtype they happen to take as an argument.
-    skipFormatting: ["glpi_count_items", "glpi_get_ticket_stats", "glpi_list_search_options"],
+    skipFormatting: ["glpi_count_items", "glpi_get_ticket_stats", "glpi_list_search_options", "glpi_v2_list_nextool_routes"],
     // Compact tables for listings in markdown (the JSON result keeps every field).
     markdownViews,
     ...(compatItemtypes ? { itemtypes: compatItemtypes } : {}),

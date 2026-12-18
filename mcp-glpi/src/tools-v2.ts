@@ -47,6 +47,7 @@ import {
 } from "./glpi-v2-client.js";
 import { ASSET_TYPES, ITIL_LINK_KINDS } from "./assets-client.js";
 import { changeActiveProfileV2, getActiveProfileV2 } from "./profile-v2.js";
+import { callNextoolWrite, getNextoolContract, getNextoolData, shapeContract } from "./nextool-modules-v2.js";
 import { ASSET_SEARCH_DESCRIPTION, assetSearchInput, assetSearchOutput, ticketItemtypeSchema } from "./asset-tool-schemas.js";
 import {
   addTicketItemV2,
@@ -1345,6 +1346,132 @@ export function registerV2Tools(server: McpServer, config: GlpiV2Config, opts: R
     wrap(async ({ profile_id, entity_id, is_recursive }) =>
       jsonResult(await changeActiveProfileV2(config, { profileId: profile_id, entityId: entity_id, isRecursive: is_recursive })),
     ),
+  );
+
+  // ---------------------------------------------------------------------------
+  // NexTool module routes (/Nextool/<module>/..., catalogue at /Nextool/Contract; see nextool-modules-v2.ts)
+  // ---------------------------------------------------------------------------
+
+  const nextoolPath = z
+    .string()
+    .min(9)
+    .max(300)
+    .describe("Route path as glpi_v2_list_nextool_routes lists it, with values in place of {placeholders}, e.g. /Nextool/workflow/Ticket/123/Flow");
+  const nextoolQuery = z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number()]))]))
+    .optional()
+    .describe("Query parameters of the route (the parameters listed with in=query), by name");
+  const nextoolBody = z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("Body of the route: an object with the parameters listed with in=body, by name");
+
+  server.registerTool(
+    "glpi_v2_list_nextool_routes",
+    {
+      title: "List NexTool module routes",
+      description:
+        "Routes the NexTool modules installed on this GLPI add to the API (Smart Assign, Workflow, Service Order, " +
+        "Contract Hours, Azure DevOps, MyDashboards, Ticket Rules, GLPI Sync...), limited to the ones the user can call " +
+        "now. Without `module`: a summary per module (path, methods, effect read/write, right_kind use/admin). With " +
+        "`module`: each route's description, parameters and personal-data fields; read it before calling a route. " +
+        "Needs the NexTool plugin on GLPI 11 or later.",
+      inputSchema: z.object({
+        module: z.string().regex(/^[a-z0-9_]+$/).optional().describe("Module key from the summary, e.g. workflow, to get the full route details"),
+        include_unavailable: z.boolean().optional().describe("Also list routes the user cannot call now (callable: false)"),
+        include_response: z.boolean().optional().describe("With module: add the JSON schema of each response"),
+      }),
+      outputSchema: z.object({}).passthrough(),
+    },
+    wrap(async ({ module, include_unavailable, include_response }) =>
+      jsonResult(shapeContract(
+        await getNextoolContract(config, { module, includeUnavailable: include_unavailable, includeResponse: Boolean(module) && include_response }),
+        Boolean(module),
+      )),
+    ),
+  );
+
+  server.registerTool(
+    "glpi_v2_get_nextool_data",
+    {
+      title: "Get NexTool module data",
+      description:
+        "Read (GET) a NexTool module route listed by glpi_v2_list_nextool_routes with effect read, e.g. the flows " +
+        "eligible for a ticket, the billing of a contract, the dashboards of the user, or a module metric " +
+        "(/Nextool/Metric/Catalog). The module's own rights decide what comes back.",
+      inputSchema: z.object({ path: nextoolPath, query: nextoolQuery }),
+      outputSchema: z.object({}).passthrough(),
+    },
+    wrap(async ({ path, query }) => jsonResult(await getNextoolData(config, path, query))),
+  );
+
+  const writeTool = (
+    name: string,
+    kind: "use" | "admin",
+    del: boolean,
+    title: string,
+    description: string,
+  ) =>
+    server.registerTool(
+      name,
+      {
+        title,
+        description,
+        inputSchema: del
+          ? z.object({ path: nextoolPath, body: nextoolBody, query: nextoolQuery })
+          : z.object({
+              method: z.enum(["POST", "PUT", "PATCH"]).describe("HTTP method the route lists"),
+              path: nextoolPath,
+              body: nextoolBody,
+              query: nextoolQuery,
+            }),
+        outputSchema: z.object({}).passthrough(),
+      },
+      wrap(async (args: { method?: "POST" | "PUT" | "PATCH"; path: string; body?: Record<string, unknown>; query?: Record<string, string | number | boolean | (string | number)[]> }) =>
+        jsonResult(await callNextoolWrite(config, {
+          method: del ? "DELETE" : (args.method ?? "POST"),
+          path: args.path,
+          kind,
+          body: args.body,
+          query: args.query,
+        })),
+      ),
+    );
+
+  const CONFIRM = "Confirm with the user before calling: it changes data in GLPI.";
+  writeTool(
+    "glpi_v2_run_nextool_action",
+    "use",
+    false,
+    "Run NexTool module action",
+    "Everyday action of a NexTool module (a route with effect write and right_kind use), e.g. start a workflow flow " +
+      "on a ticket, sign a service order, escalate a ticket, create the Azure DevOps card of a ticket. Read the " +
+      "route with glpi_v2_list_nextool_routes (module) first. Module configuration routes (right_kind admin) are " +
+      "refused here. " + CONFIRM,
+  );
+  writeTool(
+    "glpi_v2_delete_nextool_item",
+    "use",
+    true,
+    "Delete NexTool module item",
+    "DELETE on a NexTool module route with right_kind use, e.g. remove an item linked to a ticket or a dashboard of " +
+      "the user. " + CONFIRM,
+  );
+  writeTool(
+    "glpi_v2_run_nextool_admin_action",
+    "admin",
+    false,
+    "Run NexTool module admin action",
+    "Change the configuration of a NexTool module (a route with right_kind admin), e.g. Smart Assign categories, " +
+      "Smart Notify announcements, Azure DevOps registers, Ticket Rules parameters. Needs the module's management " +
+      "right in GLPI. " + CONFIRM,
+  );
+  writeTool(
+    "glpi_v2_delete_nextool_admin_item",
+    "admin",
+    true,
+    "Delete NexTool module admin item",
+    "DELETE on a NexTool module configuration route (right_kind admin), e.g. a Smart Notify announcement. " + CONFIRM,
   );
 
   server.registerTool(

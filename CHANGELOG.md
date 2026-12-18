@@ -5,6 +5,17 @@ Releases are tagged `v<mcp-glpi version>`. Details per package:
 
 ## [Unreleased]
 
+## [3.15.0] - 2026-12-18
+
+### Added
+- NexTool module routes on API v2 (GLPI 11 and 12 with the NexTool plugin 6.74.0 or later): six tools work from the
+  catalogue the NexTool base serves at `/Nextool/Contract` instead of one tool per route:
+  `glpi_v2_list_nextool_routes`, `glpi_v2_get_nextool_data`, `glpi_v2_run_nextool_action`,
+  `glpi_v2_delete_nextool_item` (everyday work) and `glpi_v2_run_nextool_admin_action` /
+  `glpi_v2_delete_nextool_admin_item` (module configuration, `admin` preset only). The NexTool base itself is listed
+  as module `nextool` (state of the modules; enable and disable them). New `nextool` preset; `core` gains the
+  catalogue, the reads and the everyday action. See mcp-glpi/CHANGELOG.md.
+
 ## [3.14.0] - 2026-12-14
 
 ### Fixed

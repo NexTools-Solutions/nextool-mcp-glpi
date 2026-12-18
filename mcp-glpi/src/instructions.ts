@@ -88,6 +88,18 @@ export function buildInstructions(tools: Iterable<string>, families: Instruction
     );
   }
 
+  // NexTool module routes: one catalogue instead of one tool per route (nextool-modules-v2.ts).
+  if (has.has("glpi_v2_list_nextool_routes")) {
+    const call = present("glpi_v2_get_nextool_data", "glpi_v2_run_nextool_action", "glpi_v2_run_nextool_admin_action");
+    parts.push(
+      "Features of the NexTool modules installed on this GLPI (workflows, service orders, contract hours, Azure DevOps, " +
+        "dashboards, ticket distribution, notifications...) are not separate tools: find them with " +
+        "glpi_v2_list_nextool_routes, read the module's routes (module) before calling one" +
+        (call.length ? `, then call it with ${either(call)}` : "") +
+        ". A 404 on the catalogue means the GLPI has no NexTool modules with API routes.",
+    );
+  }
+
   const names = [...has];
   const areas = AREAS.filter(([, re]) => names.some((n) => re.test(n))).map(([label]) => label);
   if (areas.length) parts.push(`Also covered by the tools of this server: ${areas.join(", ")}.`);

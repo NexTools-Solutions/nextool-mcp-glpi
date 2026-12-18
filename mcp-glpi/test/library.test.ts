@@ -322,7 +322,7 @@ describe("v2 URL resolution", () => {
 describe("toolsets", () => {
   it("every tool belongs to at least one preset besides core, and presets name only real tools", async () => {
     const names = await allToolNames();
-    assert.equal(names.length, 197);
+    assert.equal(names.length, 203);
     const real = new Set(names);
     for (const [preset, def] of Object.entries(TOOLSETS)) {
       for (const t of def.tools) assert.ok(real.has(t), `${preset} lists unknown tool ${t}`);
@@ -341,10 +341,12 @@ describe("toolsets", () => {
     assert.ok(core.length > 0);
     // The one deliberate exception (nextool-mcp-glpi#6): which of the user's own profiles the next calls use.
     const sessionContext = new Set(["glpi_change_active_profile", "glpi_change_active_entities", "glpi_v2_change_active_profile"]);
+    // The everyday action of a NexTool module (right_kind "use"; the tool refuses module configuration routes).
+    const moduleUse = new Set(["glpi_v2_run_nextool_action"]);
     for (const t of core) {
       const kind = classifyTool(t);
       assert.notEqual(kind, "destructive", t);
-      if (kind === "write" && !sessionContext.has(t)) assert.ok(TOOLSETS.tickets.tools.includes(t), `${t} is a write outside tickets`);
+      if (kind === "write" && !sessionContext.has(t) && !moduleUse.has(t)) assert.ok(TOOLSETS.tickets.tools.includes(t), `${t} is a write outside tickets`);
       assert.ok(!/webhook|rule|session/.test(t), `${t} is an admin internal`);
     }
     for (const t of ["glpi_create_ticket", "glpi_add_followup", "glpi_add_solution", "glpi_add_ticket_task", "glpi_search", "glpi_get_user", "glpi_list_entities", "glpi_v2_create_ticket"]) {
@@ -393,7 +395,7 @@ describe("toolsets", () => {
     );
     const names = (await client.listTools()).tools.map((t) => t.name);
     await client.close();
-    assert.equal(names.length, 68);
+    assert.equal(names.length, 74);
     assert.ok(names.every((n) => n.startsWith("glpi_v2_")));
   });
 
@@ -420,7 +422,7 @@ describe("MCP annotations on every tool", () => {
     );
     const { tools } = await client.listTools();
     await client.close();
-    assert.equal(tools.length, 197);
+    assert.equal(tools.length, 203);
     for (const t of tools) {
       const a = t.annotations;
       assert.ok(a, `${t.name} has no annotations`);

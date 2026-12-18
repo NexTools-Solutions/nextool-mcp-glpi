@@ -136,6 +136,17 @@ const SESSION_CONTEXT = ["glpi_change_active_profile", "glpi_change_active_entit
 
 const SEARCH = ["glpi_search", "glpi_count_items", "glpi_list_search_options"] as const;
 
+/**
+ * NexTool module routes (nextool-modules-v2.ts): the catalogue, reads and the everyday writes (right_kind "use").
+ * Module configuration (right_kind "admin") is administration: ADMIN_WRITE_TOOLS.
+ */
+const NEXTOOL = [
+  "glpi_v2_list_nextool_routes", "glpi_v2_get_nextool_data", "glpi_v2_run_nextool_action", "glpi_v2_delete_nextool_item",
+] as const;
+
+/** In core: the catalogue, the reads and the everyday action (not the delete, as for every other item). */
+const NEXTOOL_CORE = ["glpi_v2_list_nextool_routes", "glpi_v2_get_nextool_data", "glpi_v2_run_nextool_action"] as const;
+
 /** Generic search and the option catalogue its criteria need. */
 const SEARCH_READS = ["glpi_search", "glpi_list_search_options"] as const;
 
@@ -164,10 +175,11 @@ export const ADMIN_WRITE_TOOLS: readonly string[] = [
   "glpi_v2_create_rule",
   "glpi_create_webhook", "glpi_update_webhook", "glpi_set_webhook_active", "glpi_delete_webhook",
   "glpi_retry_webhook_delivery",
+  "glpi_v2_run_nextool_admin_action", "glpi_v2_delete_nextool_admin_item",
 ];
 
 /** Presets for everyday service-desk work: none of them may hold an ADMIN_WRITE_TOOLS entry. */
-export const EVERYDAY_TOOLSETS: readonly string[] = ["core", "tickets", "itil", "assets", "kb", "documents", "users", "search"];
+export const EVERYDAY_TOOLSETS: readonly string[] = ["core", "tickets", "itil", "assets", "kb", "documents", "users", "search", "nextool"];
 
 const ADMIN = [
   ...ENTITY_READS,
@@ -188,6 +200,7 @@ const ADMIN = [
   "glpi_v2_create_entity", "glpi_v2_update_entity", "glpi_v2_delete_entity",
   "glpi_v2_list_rule_collections", "glpi_v2_list_rules", "glpi_v2_get_rule", "glpi_v2_create_rule",
   "glpi_v2_get_session", "glpi_v2_health_check",
+  "glpi_v2_list_nextool_routes", "glpi_v2_get_nextool_data",
   ...ADMIN_WRITE_TOOLS,
 ];
 
@@ -202,6 +215,7 @@ const CORE = unique([
   ),
   ...TICKETS.filter((name) => classifyTool(name) === "write"),
   ...SESSION_CONTEXT,
+  ...NEXTOOL_CORE,
 ]).filter((name) => !ADMIN_WRITE_TOOLS.includes(name));
 
 export const TOOLSETS: Readonly<Record<string, ToolsetDefinition>> = {
@@ -224,6 +238,12 @@ export const TOOLSETS: Readonly<Record<string, ToolsetDefinition>> = {
   documents: { description: "Documents and their links to items", tools: unique(DOCUMENTS) },
   users: { description: "User and group reads (creating or changing them is in admin)", tools: unique(USERS) },
   search: { description: "Generic search, counts and search options", tools: unique(SEARCH) },
+  nextool: {
+    description:
+      "NexTool module routes (GLPI 11+, API v2): catalogue, reads, everyday actions and deletes; module " +
+      "configuration is in admin",
+    tools: unique(NEXTOOL),
+  },
   admin: {
     description:
       "GLPI administration: users and groups (create/update), entities, session/profile context, business rules, " +

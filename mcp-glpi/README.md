@@ -6,7 +6,7 @@ family turns on with its own credentials:
 | Family | API | Tools | Enabled by |
 |--------|-----|-------|------------|
 | `glpi_*` | classic REST (`apirest.php`) or `api.php/v1` — GLPI 9.5, 10 and 11 | 129 | `GLPI_URL` + `GLPI_USER_TOKEN` (+ `GLPI_APP_TOKEN`) |
-| `glpi_v2_*` | High-level API v2 over OAuth2 — GLPI 11 | 68 | `GLPI_V2_URL` + `GLPI_V2_CLIENT_ID/SECRET` + `GLPI_V2_USERNAME/PASSWORD` |
+| `glpi_v2_*` | High-level API v2 over OAuth2 — GLPI 11 | 74 | `GLPI_V2_URL` + `GLPI_V2_CLIENT_ID/SECRET` + `GLPI_V2_USERNAME/PASSWORD` |
 
 Until 2.x the v2 family was a separate package (`mcp-glpi-v2`); since 3.0.0 it lives here, with
 the same tool names and schemas. Both families share the write policy, payload formatting and
@@ -70,12 +70,20 @@ allowlist), `MCP_SESSION_IDLE_MIN` (default 30). The file is re-read when it cha
 - **4 prompts** for triage, recurrence investigation, requester history and asset context. A prompt
   is offered only when every tool it names is registered (with `GLPI_TOOLSETS=kb` there is none).
 
-- **68 API v2 tools** (`glpi_v2_*`): entities, ITIL with team members and timeline, users,
+- **74 API v2 tools** (`glpi_v2_*`): entities, ITIL with team members and timeline, users,
   groups, knowledge base, dropdowns, documents, assets (search across types and the inventoried sections of one
   asset), rules, session and health check. The history and linked ITIL items of an asset, the software names and
   the items of a ticket do not exist in GLPI's API v2: `glpi_v2_list_asset_history`, `glpi_v2_list_asset_itil`,
   the software section of `glpi_v2_get_asset_details` and the `glpi_v2_*_ticket_item(s)` tools read them from
   the routes the free NexTool MCP Connect module adds to it.
+- **NexTool module routes** (GLPI 11+ with the NexTool plugin): instead of one tool per route, six tools work from
+  the catalogue the NexTool base serves at `/Nextool/Contract` (the routes of the active modules the user can call
+  now, with effect read/write, right kind use/admin, parameters and personal-data fields).
+  `glpi_v2_list_nextool_routes` (summary, or one module in full), `glpi_v2_get_nextool_data` (GET),
+  `glpi_v2_run_nextool_action` / `glpi_v2_delete_nextool_item` (everyday work, right kind `use`) and
+  `glpi_v2_run_nextool_admin_action` / `glpi_v2_delete_nextool_admin_item` (module configuration, right kind
+  `admin`, only in the `admin` preset). Before a write the route is looked up in the catalogue: an unknown route,
+  a wrong method, a route the user cannot call or the wrong kind of right is refused before anything reaches GLPI.
 
 ### Listing tickets
 
@@ -158,7 +166,7 @@ and `assets` carries the generic search its list tool points to.
 
 | Preset | Tools (v1 + v2) | What |
 |--------|-----------------|------|
-| `core` | 117 (71 + 46) | reads of tickets/itil/assets/kb/documents/users/search + entity and people reads, plus create/update ticket, followup, solution, task, validation, actors, and the profile/entity switch |
+| `core` | 120 (71 + 49) | reads of tickets/itil/assets/kb/documents/users/search + entity and people reads, plus create/update ticket, followup, solution, task, validation, actors, the profile/entity switch, and the NexTool module catalogue, reads and everyday actions |
 | `tickets` | 76 (46 + 30) | ticket lifecycle incl. my tickets, the items of a ticket and the asset reads behind them, plus search and user/group reads |
 | `itil` | 65 (39 + 26) | problems and changes, shared timeline and categories, user/group reads |
 | `assets` | 30 (20 + 10) | assets: search across types, details, history, linked ITIL items, the items of a ticket, reservations, locations, generic search |
@@ -166,8 +174,9 @@ and `assets` carries the generic search its list tool points to.
 | `documents` | 13 (9 + 4) | documents and document links |
 | `users` | 14 (7 + 7) | user and group reads, active profile |
 | `search` | 3 (3 + 0) | generic search, counts, search options |
-| `admin` | 56 (38 + 18) | GLPI administration: create/update users and groups, entities, session/profile, rules, followup templates, webhooks (plus the user/group reads) |
-| `v2` | 68 (0 + 68) | every `glpi_v2_*` tool |
+| `nextool` | 4 (0 + 4) | NexTool module routes: catalogue, reads, everyday actions and deletes (module configuration is in `admin`) |
+| `admin` | 60 (38 + 22) | GLPI administration: create/update users and groups, entities, session/profile, rules, followup templates, webhooks, NexTool module configuration (plus the user/group reads and the NexTool catalogue) |
+| `v2` | 74 (0 + 74) | every `glpi_v2_*` tool |
 
 **Administration with writes only in `admin` (3.5.0, owner's decision):** creating or changing
 users and groups, entities, business rules and webhooks is not in `core` nor in any everyday
@@ -182,9 +191,9 @@ assets 13.
 <details>
 <summary>Tools in each preset</summary>
 
-#### core (113: 69 v1 + 44 v2)
-v1: `glpi_list_tickets`, `glpi_list_my_tickets`, `glpi_get_ticket`, `glpi_create_ticket`, `glpi_update_ticket`, `glpi_list_changes`, `glpi_get_change`, `glpi_list_change_followups`, `glpi_list_problems`, `glpi_get_problem`, `glpi_list_problem_followups`, `glpi_search`, `glpi_add_followup`, `glpi_list_followups`, `glpi_add_solution`, `glpi_list_solution_types`, `glpi_list_solution_templates`, `glpi_list_ticket_validations`, `glpi_create_ticket_validation`, `glpi_update_ticket_validation`, `glpi_get_user`, `glpi_search_user_by_email`, `glpi_list_users`, `glpi_list_documents`, `glpi_get_document`, `glpi_list_document_items`, `glpi_get_document_item`, `glpi_list_knowbase_items`, `glpi_get_knowbase_item`, `glpi_list_knowbase_categories`, `glpi_get_knowbase_category`, `glpi_list_entities`, `glpi_get_entity`, `glpi_list_itil_followup_templates`, `glpi_get_itil_followup_template`, `glpi_list_search_options`, `glpi_list_ticket_users`, `glpi_add_ticket_user`, `glpi_list_ticket_groups`, `glpi_add_ticket_group`, `glpi_list_itil_actors`, `glpi_list_itil_links`, `glpi_add_itil_link`, `glpi_list_ticket_tasks`, `glpi_add_ticket_task`, `glpi_list_change_tasks`, `glpi_list_problem_tasks`, `glpi_list_itil_categories`, `glpi_get_itil_category`, `glpi_list_groups`, `glpi_get_group`, `glpi_get_my_entities`, `glpi_get_my_profiles`, `glpi_list_locations`, `glpi_get_location`, `glpi_list_assets`, `glpi_get_asset`, `glpi_get_asset_details`, `glpi_list_asset_history`, `glpi_list_asset_itil`, `glpi_search_assets`, `glpi_list_ticket_items`, `glpi_add_ticket_item`, `glpi_list_reservation_items`, `glpi_list_reservations`, `glpi_get_reservation`, `glpi_count_items`, `glpi_get_ticket_stats`, `glpi_list_timeline`
-v2: `glpi_v2_list_entities`, `glpi_v2_get_entity`, `glpi_v2_list_tickets`, `glpi_v2_get_ticket`, `glpi_v2_create_ticket`, `glpi_v2_update_ticket`, `glpi_v2_list_changes`, `glpi_v2_get_change`, `glpi_v2_list_problems`, `glpi_v2_get_problem`, `glpi_v2_list_timeline`, `glpi_v2_add_followup`, `glpi_v2_add_solution`, `glpi_v2_add_task`, `glpi_v2_add_validation`, `glpi_v2_update_validation`, `glpi_v2_list_team_members`, `glpi_v2_add_team_member`, `glpi_v2_list_users`, `glpi_v2_get_user`, `glpi_v2_get_me`, `glpi_v2_list_groups`, `glpi_v2_get_group`, `glpi_v2_list_kb_articles`, `glpi_v2_get_kb_article`, `glpi_v2_list_kb_categories`, `glpi_v2_get_kb_category`, `glpi_v2_list_itil_categories`, `glpi_v2_get_itil_category`, `glpi_v2_list_locations`, `glpi_v2_list_request_types`, `glpi_v2_list_solution_types`, `glpi_v2_list_solution_templates`, `glpi_v2_list_assets`, `glpi_v2_get_asset`, `glpi_v2_list_asset_history`, `glpi_v2_list_asset_itil`, `glpi_v2_search_assets`, `glpi_v2_get_asset_details`, `glpi_v2_list_ticket_items`, `glpi_v2_add_ticket_item`, `glpi_v2_list_documents`, `glpi_v2_get_document`, `glpi_v2_download_document`
+#### core (120: 71 v1 + 49 v2)
+v1: `glpi_list_tickets`, `glpi_list_my_tickets`, `glpi_get_ticket`, `glpi_create_ticket`, `glpi_update_ticket`, `glpi_list_changes`, `glpi_get_change`, `glpi_list_change_followups`, `glpi_list_problems`, `glpi_get_problem`, `glpi_list_problem_followups`, `glpi_search`, `glpi_add_followup`, `glpi_list_followups`, `glpi_add_solution`, `glpi_list_solution_types`, `glpi_list_solution_templates`, `glpi_list_ticket_validations`, `glpi_create_ticket_validation`, `glpi_update_ticket_validation`, `glpi_get_user`, `glpi_search_user_by_email`, `glpi_list_users`, `glpi_list_documents`, `glpi_get_document`, `glpi_list_document_items`, `glpi_get_document_item`, `glpi_list_knowbase_items`, `glpi_get_knowbase_item`, `glpi_list_knowbase_categories`, `glpi_get_knowbase_category`, `glpi_list_entities`, `glpi_get_entity`, `glpi_list_itil_followup_templates`, `glpi_get_itil_followup_template`, `glpi_list_search_options`, `glpi_change_active_entities`, `glpi_list_ticket_users`, `glpi_add_ticket_user`, `glpi_list_ticket_groups`, `glpi_add_ticket_group`, `glpi_list_itil_actors`, `glpi_list_itil_links`, `glpi_add_itil_link`, `glpi_list_ticket_tasks`, `glpi_add_ticket_task`, `glpi_list_change_tasks`, `glpi_list_problem_tasks`, `glpi_list_itil_categories`, `glpi_get_itil_category`, `glpi_list_groups`, `glpi_get_group`, `glpi_get_my_entities`, `glpi_change_active_profile`, `glpi_get_my_profiles`, `glpi_list_locations`, `glpi_get_location`, `glpi_list_assets`, `glpi_get_asset`, `glpi_get_asset_details`, `glpi_list_asset_history`, `glpi_list_asset_itil`, `glpi_search_assets`, `glpi_list_ticket_items`, `glpi_add_ticket_item`, `glpi_list_reservation_items`, `glpi_list_reservations`, `glpi_get_reservation`, `glpi_count_items`, `glpi_get_ticket_stats`, `glpi_list_timeline`
+v2: `glpi_v2_list_entities`, `glpi_v2_get_entity`, `glpi_v2_list_tickets`, `glpi_v2_get_ticket`, `glpi_v2_create_ticket`, `glpi_v2_update_ticket`, `glpi_v2_list_changes`, `glpi_v2_get_change`, `glpi_v2_list_problems`, `glpi_v2_get_problem`, `glpi_v2_list_timeline`, `glpi_v2_add_followup`, `glpi_v2_add_solution`, `glpi_v2_add_task`, `glpi_v2_add_validation`, `glpi_v2_update_validation`, `glpi_v2_list_team_members`, `glpi_v2_add_team_member`, `glpi_v2_list_users`, `glpi_v2_get_user`, `glpi_v2_get_me`, `glpi_v2_list_groups`, `glpi_v2_get_group`, `glpi_v2_list_kb_articles`, `glpi_v2_get_kb_article`, `glpi_v2_list_kb_categories`, `glpi_v2_get_kb_category`, `glpi_v2_list_itil_categories`, `glpi_v2_get_itil_category`, `glpi_v2_list_locations`, `glpi_v2_list_request_types`, `glpi_v2_list_solution_types`, `glpi_v2_list_solution_templates`, `glpi_v2_list_assets`, `glpi_v2_get_asset`, `glpi_v2_list_asset_history`, `glpi_v2_list_asset_itil`, `glpi_v2_search_assets`, `glpi_v2_get_asset_details`, `glpi_v2_list_ticket_items`, `glpi_v2_add_ticket_item`, `glpi_v2_list_documents`, `glpi_v2_get_document`, `glpi_v2_download_document`, `glpi_v2_get_active_profile`, `glpi_v2_change_active_profile`, `glpi_v2_list_nextool_routes`, `glpi_v2_get_nextool_data`, `glpi_v2_run_nextool_action`
 
 #### tickets (76: 46 v1 + 30 v2)
 v1: `glpi_list_tickets`, `glpi_list_my_tickets`, `glpi_get_ticket`, `glpi_create_ticket`, `glpi_update_ticket`, `glpi_search`, `glpi_add_followup`, `glpi_list_followups`, `glpi_add_solution`, `glpi_list_solution_types`, `glpi_list_solution_templates`, `glpi_list_ticket_validations`, `glpi_create_ticket_validation`, `glpi_update_ticket_validation`, `glpi_delete_ticket_validation`, `glpi_get_user`, `glpi_search_user_by_email`, `glpi_list_users`, `glpi_list_itil_followup_templates`, `glpi_get_itil_followup_template`, `glpi_list_search_options`, `glpi_list_ticket_users`, `glpi_add_ticket_user`, `glpi_delete_ticket_user`, `glpi_list_ticket_groups`, `glpi_add_ticket_group`, `glpi_delete_ticket_group`, `glpi_list_itil_links`, `glpi_add_itil_link`, `glpi_delete_itil_link`, `glpi_list_ticket_tasks`, `glpi_add_ticket_task`, `glpi_list_itil_categories`, `glpi_get_itil_category`, `glpi_list_groups`, `glpi_get_group`, `glpi_get_asset`, `glpi_get_asset_details`, `glpi_list_asset_history`, `glpi_list_asset_itil`, `glpi_search_assets`, `glpi_list_ticket_items`, `glpi_add_ticket_item`, `glpi_delete_ticket_item`, `glpi_get_ticket_stats`, `glpi_list_timeline`
@@ -213,11 +222,14 @@ v2: `glpi_v2_list_users`, `glpi_v2_get_user`, `glpi_v2_get_me`, `glpi_v2_list_gr
 #### search (3: 3 v1 + 0 v2)
 v1: `glpi_search`, `glpi_list_search_options`, `glpi_count_items`
 
-#### admin (56: 38 v1 + 18 v2)
-v1: `glpi_get_user`, `glpi_list_users`, `glpi_create_user`, `glpi_update_user`, `glpi_list_entities`, `glpi_get_entity`, `glpi_create_entity`, `glpi_update_entity`, `glpi_delete_entity`, `glpi_get_rule_ticket`, `glpi_list_rule_ticket_criteria`, `glpi_list_rule_ticket_actions`, `glpi_list_rule_criteria`, `glpi_list_rule_actions`, `glpi_update_rule_action`, `glpi_list_rules`, `glpi_create_rule_ticket`, `glpi_create_rule_criteria`, `glpi_create_rule_action`, `glpi_list_itil_followup_templates`, `glpi_get_itil_followup_template`, `glpi_create_itil_followup_template`, `glpi_update_itil_followup_template`, `glpi_change_active_entities`, `glpi_get_full_session`, `glpi_list_groups`, `glpi_get_group`, `glpi_get_my_entities`, `glpi_change_active_profile`, `glpi_get_my_profiles`, `glpi_list_webhooks`, `glpi_get_webhook`, `glpi_create_webhook`, `glpi_update_webhook`, `glpi_set_webhook_active`, `glpi_delete_webhook`, `glpi_list_webhook_deliveries`, `glpi_retry_webhook_delivery`
-v2: `glpi_v2_list_entities`, `glpi_v2_get_entity`, `glpi_v2_create_entity`, `glpi_v2_update_entity`, `glpi_v2_delete_entity`, `glpi_v2_list_users`, `glpi_v2_get_user`, `glpi_v2_create_user`, `glpi_v2_update_user`, `glpi_v2_list_groups`, `glpi_v2_get_group`, `glpi_v2_create_group`, `glpi_v2_list_rule_collections`, `glpi_v2_list_rules`, `glpi_v2_get_rule`, `glpi_v2_create_rule`, `glpi_v2_get_session`, `glpi_v2_health_check`
+#### nextool (4: 0 v1 + 4 v2)
+v2: `glpi_v2_list_nextool_routes`, `glpi_v2_get_nextool_data`, `glpi_v2_run_nextool_action`, `glpi_v2_delete_nextool_item`
 
-#### v2 (68: 0 v1 + 68 v2)
+#### admin (60: 38 v1 + 22 v2)
+v1: `glpi_get_user`, `glpi_list_users`, `glpi_create_user`, `glpi_update_user`, `glpi_list_entities`, `glpi_get_entity`, `glpi_create_entity`, `glpi_update_entity`, `glpi_delete_entity`, `glpi_get_rule_ticket`, `glpi_list_rule_ticket_criteria`, `glpi_list_rule_ticket_actions`, `glpi_list_rule_criteria`, `glpi_list_rule_actions`, `glpi_update_rule_action`, `glpi_list_rules`, `glpi_create_rule_ticket`, `glpi_create_rule_criteria`, `glpi_create_rule_action`, `glpi_list_itil_followup_templates`, `glpi_get_itil_followup_template`, `glpi_create_itil_followup_template`, `glpi_update_itil_followup_template`, `glpi_change_active_entities`, `glpi_get_full_session`, `glpi_list_groups`, `glpi_get_group`, `glpi_get_my_entities`, `glpi_change_active_profile`, `glpi_get_my_profiles`, `glpi_list_webhooks`, `glpi_get_webhook`, `glpi_create_webhook`, `glpi_update_webhook`, `glpi_set_webhook_active`, `glpi_delete_webhook`, `glpi_list_webhook_deliveries`, `glpi_retry_webhook_delivery`
+v2: `glpi_v2_list_entities`, `glpi_v2_get_entity`, `glpi_v2_create_entity`, `glpi_v2_update_entity`, `glpi_v2_delete_entity`, `glpi_v2_list_users`, `glpi_v2_get_user`, `glpi_v2_create_user`, `glpi_v2_update_user`, `glpi_v2_list_groups`, `glpi_v2_get_group`, `glpi_v2_create_group`, `glpi_v2_list_rule_collections`, `glpi_v2_list_rules`, `glpi_v2_get_rule`, `glpi_v2_create_rule`, `glpi_v2_get_session`, `glpi_v2_list_nextool_routes`, `glpi_v2_get_nextool_data`, `glpi_v2_run_nextool_admin_action`, `glpi_v2_delete_nextool_admin_item`, `glpi_v2_health_check`
+
+#### v2 (74: 0 v1 + 74 v2)
 Every GLPI 11 API v2 tool (glpi_v2_*)
 
 </details>
